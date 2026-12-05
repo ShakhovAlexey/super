@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 
 API = "https://api.anthropic.com/v1/messages"
@@ -68,7 +69,13 @@ def main(out="out"):
                 seen.add(p["d"])
                 todo.append(p["d"])
         done = 0
+        started = time.time()
         for i in range(0, len(todo), BATCH):
+            if not todo:
+                break
+            if time.time() - started > 20 * 60:
+                print("перевод: лимит времени 20 минут, остальное — в следующий раз")
+                break
             chunk = todo[i:i + BATCH]
             for attempt in range(3):
                 try:
@@ -77,6 +84,17 @@ def main(out="out"):
                             ru[he] = r.strip()
                     done += len(chunk)
                     break
+                except urllib.error.HTTPError as e:
+                    if e.code in (401, 403):
+                        print(f"ПЕРЕВОД ОСТАНОВЛЕН: ключ ANTHROPIC_API_KEY не принят (HTTP {e.code}). Проверь ключ в Settings → Secrets.")
+                        todo = []
+                        break
+                    if e.code == 404 or e.code == 400:
+                        print("перевод: ошибка запроса", e.code, e.read()[:300])
+                        todo = []
+                        break
+                    print("перевод: ошибка", e.code, file=sys.stderr)
+                    time.sleep(10 * (attempt + 1))
                 except Exception as e:  # сеть/лимиты — подождать и повторить
                     print("перевод: ошибка", repr(e)[:200], file=sys.stderr)
                     time.sleep(10 * (attempt + 1))

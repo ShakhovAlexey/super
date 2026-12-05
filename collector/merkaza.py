@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 
 URL = "https://t.me/s/merkazaTelegram"
@@ -65,14 +66,18 @@ def main(prev="prev", out="out"):
     except Exception as e:
         print("Merkaza: канал не открылся:", repr(e)[:200])
         posts = []
+    bad_key = False
     for p in posts:
         pid = str(p["id"])
         if pid in cache["posts"] and cache["posts"][pid].get("deals") is not None:
             continue
         deals = None
-        if key:
+        if key and not bad_key:
             try:
                 deals = extract(p["text"], key)
+            except urllib.error.HTTPError as e:
+                print("Merkaza: ключ/запрос не принят", e.code)
+                bad_key = e.code in (400, 401, 403, 404)
             except Exception as e:
                 print("Merkaza: не разобрал пост", pid, repr(e)[:150])
         cache["posts"][pid] = {**p, "deals": deals}
