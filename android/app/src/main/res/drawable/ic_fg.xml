@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- тележка -->
+    <path android:fillColor="#FFFFFF" android:pathData="M30,36h7l7,26h26l6,-18h-36l-2,-6h43l-9,28h-32l-7,-26h-3z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M47,70a4,4 0,1 1,0 8a4,4 0,1 1,0 -8zM67,70a4,4 0,1 1,0 8a4,4 0,1 1,0 -8z"/>
+    <!-- ценник со скидкой -->
+    <path android:fillColor="#F2C230" android:pathData="M62,28h14l6,6v8h-14l-6,-6z"/>
+</vector>
