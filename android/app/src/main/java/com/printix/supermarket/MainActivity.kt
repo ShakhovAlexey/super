@@ -9,6 +9,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -126,6 +129,8 @@ fun App() {
     var showReceipt by remember { mutableStateOf<Receipt?>(null) }
     var photos by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var keyDialog by remember { mutableStateOf(false) }
+    var webUrl by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
     fun readWith(block: suspend (String) -> org.json.JSONObject) = scope.launch {
         val key = rs.apiKey
         if (key.isBlank()) { keyDialog = true; return@launch }
@@ -133,9 +138,11 @@ fun App() {
         reading = true
         try {
             val o = block(key)
-            newReceipt = ReceiptReader.toReceipt(o, c, System.currentTimeMillis())
+            val r = ReceiptReader.toReceipt(o, c, System.currentTimeMillis())
+            if (r.lines.isEmpty()) error = "В чеке не нашлось товаров. Если это электронный чек — дождись, пока он полностью откроется, и нажми «Прочитать» ещё раз."
+            else newReceipt = r
         } catch (e: Exception) {
-            Toast.makeText(ctx, "Не получилось прочитать чек: ${e.message}", Toast.LENGTH_LONG).show()
+            error = e.message ?: e.toString()
         } finally { reading = false }
     }
     val shared by MainActivity.sharedUrl
@@ -144,7 +151,8 @@ fun App() {
         if (cat == null) return@LaunchedEffect
         MainActivity.sharedUrl.value = null
         tab = 4
-        readWith { key -> ReceiptReader.fromUrl(key, url) }
+        if (rs.apiKey.isBlank()) keyDialog = true
+        webUrl = url
     }
     var camUri by remember { mutableStateOf<Uri?>(null) }
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -216,7 +224,7 @@ fun App() {
                     onGallery = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onClearPhotos = { photos = emptyList() },
                     onReadPhotos = { val ps = photos; readWith { key -> ReceiptReader.fromPhotos(ctx, key, ps) } },
-                    onOpen = { showReceipt = it })
+                    onOpen = { showReceipt = it }, onLink = { webUrl = it })
             }
         }
     }
@@ -235,6 +243,18 @@ fun App() {
     if (reading) AlertDialog(onDismissRequest = {}, confirmButton = {},
         title = { Text("Читаю чек…") },
         text = { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(12.dp)); Text("Обычно 10–30 секунд") } })
+
+    webUrl?.let { url ->
+        WebReceiptDialog(url, onClose = { webUrl = null }, onText = { text ->
+            webUrl = null
+            readWith { key -> ReceiptReader.fromText(key, text) }
+        })
+    }
+
+    error?.let { msg ->
+        AlertDialog(onDismissRequest = { error = null }, title = { Text("Не получилось прочитать чек") },
+            text = { Text(msg) }, confirmButton = { TextButton(onClick = { error = null }) { Text("Понятно") } })
+    }
 
     if (keyDialog) {
         var k by remember { mutableStateOf(rs.apiKey) }
@@ -748,7 +768,9 @@ fun ItemDialog(cat: Catalog, item: MyItem, withClub: Boolean, onClose: () -> Uni
 
 @Composable
 fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, reading: Boolean, onKey: () -> Unit, onShoot: () -> Unit,
-                   onGallery: () -> Unit, onClearPhotos: () -> Unit, onReadPhotos: () -> Unit, onOpen: (Receipt) -> Unit) {
+                   onGallery: () -> Unit, onClearPhotos: () -> Unit, onReadPhotos: () -> Unit, onOpen: (Receipt) -> Unit,
+                   onLink: (String) -> Unit) {
+    var link by remember { mutableStateOf("") }
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Header("Чеки", "покупки и цены из чеков") {
@@ -758,8 +780,14 @@ fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, rea
         item {
             CardBox {
                 Text("Электронный чек", fontWeight = FontWeight.SemiBold, color = Ink)
-                Text("Открой SMS с чеком → нажми и держи ссылку → «Поделиться» → «Супер». Чек прочитается сам.",
+                Text("Открой чек по ссылке из SMS → «Поделиться» → «Супер». Или вставь ссылку сюда:",
                     fontSize = 13.sp, color = Muted)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(link, { link = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("https://…") })
+                    TextButton(onClick = {
+                        Regex("https?://\\S+").find(link)?.value?.let { onLink(it); link = "" }
+                    }) { Text("Открыть") }
+                }
             }
             CardBox {
                 Text("Бумажный чек", fontWeight = FontWeight.SemiBold, color = Ink)
@@ -856,6 +884,49 @@ fun ReceiptDialog(cat: Catalog, r: Receipt, isNew: Boolean, existingCodes: Set<S
                         Text(if (isNew) "Сохранить чек и добавить" else "Добавить в мои товары")
                     }
                 }
+            }
+        }
+    }
+}
+
+
+// ---------- Электронный чек: показываем страницу и забираем готовый текст ----------
+
+@Composable
+fun WebReceiptDialog(url: String, onClose: () -> Unit, onText: (String) -> Unit) {
+    var web by remember { mutableStateOf<WebView?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = Color.White) {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Закрыть") }
+                    Text(if (loaded) "Чек открыт" else "Открываю чек…", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = Ink)
+                }
+                AndroidView(
+                    factory = { c ->
+                        WebView(c).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageFinished(view: WebView?, u: String?) { loaded = true }
+                            }
+                            loadUrl(url)
+                            web = this
+                        }
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+                Button(
+                    onClick = {
+                        web?.evaluateJavascript("(function(){return document.body ? document.body.innerText : ''})()") { res ->
+                            val text = runCatching { org.json.JSONArray("[" + (res ?: "\"\"") + "]").getString(0) }.getOrDefault("")
+                            onText(text)
+                        }
+                    },
+                    enabled = loaded,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                ) { Text("Прочитать этот чек") }
             }
         }
     }

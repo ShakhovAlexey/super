@@ -132,8 +132,14 @@ object ReceiptReader {
             .replace("&nbsp;", " ").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
             .lines().map { it.trim().replace(Regex("\\s+"), " ") }.filter { it.isNotBlank() }
             .joinToString("\n").take(40000)
-        if (text.length < 50) throw IllegalStateException("Страница чека пустая — возможно, ссылка устарела")
-        call(key, TEXT_MODEL, JSONArray().put(JSONObject().put("type", "text").put("text", PROMPT + "\n\nТекст чека:\n" + text)))
+        fromText(key, text)
+    }
+
+    /** Текст чека, уже показанного в WebView (страница собирается JavaScript-ом) */
+    suspend fun fromText(key: String, text: String): JSONObject = withContext(Dispatchers.IO) {
+        val t = text.lines().map { it.trim() }.filter { it.isNotBlank() }.joinToString("\n").take(40000)
+        if (t.length < 50 || !t.any { it.isDigit() }) throw IllegalStateException("Страница чека пустая — подожди, пока чек загрузится, и нажми ещё раз")
+        call(key, TEXT_MODEL, JSONArray().put(JSONObject().put("type", "text").put("text", PROMPT + "\n\nТекст чека:\n" + t)))
     }
 
     /** Фото бумажного чека (одно или несколько — для длинного чека) */
