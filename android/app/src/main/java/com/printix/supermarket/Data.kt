@@ -63,6 +63,7 @@ data class Promo(
     val club: Boolean,
     val items: List<String>,
     val allCount: Int,
+    val cat: String? = null,
 ) {
     val text: String get() = ru ?: he
     /** Цена за 1 штуку по акции, если её можно посчитать */
@@ -70,7 +71,7 @@ data class Promo(
     val untilRu: String get() = to?.takeIf { it.length >= 10 }?.let { "до " + it.substring(8, 10) + "." + it.substring(5, 7) } ?: ""
 }
 
-data class MerkazaDeal(val ru: String, val price: String, val until: String?, val food: Boolean, val post: Int, val date: String?)
+data class MerkazaDeal(val ru: String, val price: String, val until: String?, val food: Boolean, val post: Int, val date: String?, val cat: String? = null)
 
 class Catalog(
     val built: String,
@@ -218,6 +219,7 @@ object Repo {
                     club = o.optBoolean("club"),
                     items = o.optJSONArray("it").toStringList(),
                     allCount = o.optInt("all"),
+                    cat = o.optString("cat").ifBlank { null },
                 )
             }
         }
@@ -228,7 +230,8 @@ object Repo {
                 val o = arr.getJSONObject(i)
                 merkaza += MerkazaDeal(o.optString("ru"), o.optString("price"),
                     o.optString("until").ifBlank { null }?.takeIf { it != "null" },
-                    o.optBoolean("food", true), o.optInt("post"), o.optString("date").ifBlank { null })
+                    o.optBoolean("food", true), o.optInt("post"), o.optString("date").ifBlank { null },
+                    o.optString("cat").ifBlank { null }?.takeIf { it in Categories.all })
             }
         }
         return Catalog(itemsDoc.optString("built"), products, promos, merkaza)
@@ -366,4 +369,28 @@ fun basket(cat: Catalog, list: List<MyItem>, withClub: Boolean): Basket {
         splitStores[b.store] = (splitStores[b.store] ?: 0) + 1
     }
     return Basket(per, split, splitStores, unlinked)
+}
+
+/** Склеить дубли: один штрихкод (или одинаковое название без штрихкода) = один товар */
+fun mergeDuplicates(list: List<MyItem>): List<MyItem> {
+    val byKey = LinkedHashMap<String, MyItem>()
+    val codeOwner = HashMap<String, String>()   // штрихкод -> ключ товара, который его уже содержит
+    for (it in list) {
+        val key = it.codes.firstNotNullOfOrNull { c -> codeOwner[c] }
+            ?: if (it.codes.isNotEmpty()) "c:" + it.codes.first() else "t:" + it.title.trim().lowercase()
+        val old = byKey[key]
+        val merged = if (old == null) it else old.copy(
+            codes = (old.codes + it.codes).distinct(),
+            inList = old.inList || it.inList,
+            done = old.done && it.done,
+            regular = old.regular || it.regular,
+            onlyPromo = old.onlyPromo || it.onlyPromo,
+            target = listOfNotNull(old.target, it.target).minOrNull(),
+            cat = old.cat ?: it.cat,
+            notified = (old.notified + it.notified).distinct(),
+        )
+        byKey[key] = merged
+        merged.codes.forEach { c -> codeOwner[c] = key }
+    }
+    return byKey.values.toList()
 }

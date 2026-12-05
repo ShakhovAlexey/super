@@ -107,7 +107,9 @@ fun App() {
     var query by rememberSaveable { mutableStateOf("") }
 
     var classifying by remember { mutableStateOf(false) }
-    fun save(new: List<MyItem>) { prefs.items = new; items = new }
+    fun save(new: List<MyItem>) { val clean = mergeDuplicates(new); prefs.items = clean; items = clean }
+    // при запуске склеиваем дубли, если они уже есть
+    LaunchedEffect(Unit) { if (mergeDuplicates(items).size != items.size) save(items) }
     fun classify(all: Boolean = false) = scope.launch {
         val key = ReceiptStore(ctx).apiKey
         if (key.isBlank() || classifying) return@launch
@@ -594,11 +596,20 @@ fun PromosScreen(cat: Catalog, items: List<MyItem>, withClub: Boolean, onClub: (
     var store by rememberSaveable { mutableStateOf("all") }
     var mine by rememberSaveable { mutableStateOf(false) }
     var q by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
     val myCodes = remember(items) { items.flatMap { it.codes }.toSet() }
-    val list = remember(cat, store, mine, q, withClub, myCodes) {
-        if (store == "M") emptyList() else cat.promos.asSequence()
-            .filter { store == "all" || it.store == store }
-            .filter { withClub || !it.club }
+    // сколько акций в каждой категории — с учётом выбранного магазина, «моих» и клуба
+    val base = remember(cat, store, mine, withClub, myCodes) {
+        if (store == "M") emptyList() else cat.promos.filter { (store == "all" || it.store == store) && (withClub || !it.club) &&
+            (!mine || it.items.any { c -> c in myCodes }) }
+    }
+    val counts = remember(base, store, cat) {
+        if (store == "M") cat.merkaza.groupingBy { it.cat ?: "Другое" }.eachCount()
+        else base.groupingBy { it.cat ?: "Другое" }.eachCount()
+    }
+    val list = remember(cat, store, mine, q, withClub, myCodes, category) {
+        if (store == "M") emptyList() else base.asSequence()
+            .filter { category == null || (it.cat ?: "Другое") == category }
             .filter { !mine || it.items.any { c -> c in myCodes } }
             .filter { q.isBlank() || it.text.contains(q, true) || it.he.contains(q) ||
                 it.items.any { c -> cat.products[c]?.name?.contains(q, true) == true } }
@@ -620,13 +631,21 @@ fun PromosScreen(cat: Catalog, items: List<MyItem>, withClub: Boolean, onClub: (
             }
             OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 placeholder = { Text("Поиск по акциям") }, singleLine = true)
+            Text("Категории", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+            androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item { FilterChip(selected = category == null, onClick = { category = null }, label = { Text("Все ${counts.values.sum()}") }) }
+                items(Categories.all.filter { (counts[it] ?: 0) > 0 }) { c ->
+                    FilterChip(selected = category == c, onClick = { category = if (category == c) null else c },
+                        label = { Text("${Categories.icon[c] ?: ""} $c ${counts[c]}") })
+                }
+            }
         }
         if (store == "M") {
             item {
                 Text("Merkaza не публикует файлы цен, поэтому здесь акции из её Telegram-канала.",
                     fontSize = 12.sp, color = Muted, modifier = Modifier.padding(16.dp))
             }
-            val deals = cat.merkaza.filter { q.isBlank() || it.ru.contains(q, true) }
+            val deals = cat.merkaza.filter { (q.isBlank() || it.ru.contains(q, true)) && (category == null || (it.cat ?: "Другое") == category) }
             items(deals) { d ->
                 CardBox {
                     Text(d.ru, color = Ink, fontWeight = FontWeight.Medium)
@@ -645,7 +664,7 @@ fun PromosScreen(cat: Catalog, items: List<MyItem>, withClub: Boolean, onClub: (
                 val isMine = p.items.any { it in myCodes }
                 CardBox(onClick = first?.let { c -> { onOpen(c) } }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(Stores.name(p.store), fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f))
+                        Text((p.cat?.let { (Categories.icon[it] ?: "") + " " } ?: "") + Stores.name(p.store), fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f))
                         if (isMine) { Badge("мой товар", Good); Spacer(Modifier.width(4.dp)) }
                         if (p.club) Badge("клуб", Club)
                     }
