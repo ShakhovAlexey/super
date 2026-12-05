@@ -3,11 +3,12 @@
 import asyncio, traceback
 from il_supermarket_scarper.scrappers_factory import ScraperFactory
 from il_supermarket_scarper.utils import FileTypesFilters
+from il_supermarket_scarper.utils.files.file_output import DiskFileOutput
 
 CHAINS = ["KING_STORE", "KESHET", "SALACH_DABACH"]
 
 async def run(name):
-    scraper = ScraperFactory[name].value()
+    scraper = ScraperFactory[name].value(file_output=DiskFileOutput(storage_path=f"dumps/{name}"))
     for ftype, limit in [(FileTypesFilters.STORE_FILE.name, 1), (FileTypesFilters.PROMO_FULL_FILE.name, 3)]:
         try:
             res = await scraper.scrape(files_types=[ftype], limit=limit)
