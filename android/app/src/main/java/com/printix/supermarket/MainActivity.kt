@@ -63,19 +63,7 @@ val Club = Color(0xFF6D28D9)
 class MainActivity : ComponentActivity() {
     companion object { val sharedUrl = mutableStateOf<String?>(null) }
 
-    /** Достать ссылку из «Поделиться»: браузеры кладут её в разные места */
-    private fun readShare(i: Intent?) {
-        if (i == null || i.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_VIEW, Intent.ACTION_PROCESS_TEXT)) return
-        val parts = mutableListOf<String>()
-        i.getStringExtra(Intent.EXTRA_TEXT)?.let { parts += it }
-        i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let { parts += it }
-        i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.let { parts += it }
-        i.getStringExtra(Intent.EXTRA_SUBJECT)?.let { parts += it }
-        i.dataString?.let { parts += it }
-        i.clipData?.let { c -> for (k in 0 until c.itemCount) { c.getItemAt(k).let { it.text?.toString()?.let(parts::add); it.uri?.toString()?.let(parts::add) } } }
-        val all = parts.joinToString(" ")
-        sharedUrl.value = all.ifBlank { "(пусто: ${i.action}, ${i.type})" }
-    }
+    private fun readShare(i: Intent?) = Share.read(i)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -999,4 +987,23 @@ fun FullScreen(onClose: () -> Unit, content: @Composable () -> Unit) {
     // перехватываем нажатия, чтобы они не проходили на экран под окном
     Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
         .background(Ground).systemBarsPadding().imePadding()) { content() }
+}
+
+
+/** Разбор «Поделиться» — общий для MainActivity и ShareActivity */
+object Share {
+    /** Достать ссылку из «Поделиться»: браузеры кладут её в разные места */
+    fun read(i: Intent?) {
+        if (i == null || i.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_VIEW, Intent.ACTION_PROCESS_TEXT)) return
+        val parts = mutableListOf<String>()
+        i.getStringExtra(Intent.EXTRA_TEXT)?.let { parts += it }
+        i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let { parts += it }
+        i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.let { parts += it }
+        i.getStringExtra(Intent.EXTRA_SUBJECT)?.let { parts += it }
+        i.dataString?.let { parts += it }
+        i.clipData?.let { c -> for (k in 0 until c.itemCount) { c.getItemAt(k).let { it.text?.toString()?.let(parts::add); it.uri?.toString()?.let(parts::add) } } }
+        val all = parts.joinToString(" ")
+        MainActivity.sharedUrl.value = all.ifBlank { "(пусто: ${i.action}, ${i.type})" }
+    }
+
 }
