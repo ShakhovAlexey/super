@@ -5,11 +5,16 @@ package com.printix.supermarket
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.File
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -51,8 +56,23 @@ val Good = Color(0xFF15803D)
 val Club = Color(0xFF6D28D9)
 
 class MainActivity : ComponentActivity() {
+    companion object { val sharedUrl = mutableStateOf<String?>(null) }
+
+    private fun readShare(i: Intent?) {
+        if (i?.action == Intent.ACTION_SEND) {
+            val t = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
+            Regex("https?://\\S+").find(t)?.value?.let { sharedUrl.value = it }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readShare(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        readShare(intent)
         if (Build.VERSION.SDK_INT >= 33) {
             registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
                 .launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -71,7 +91,10 @@ fun App() {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val scope = rememberCoroutineScope()
-    var cat by remember { mutableStateOf<Catalog?>(null) }
+    val rs = remember { ReceiptStore(ctx) }
+    var receipts by remember { mutableStateOf(rs.receipts) }
+    var baseCat by remember { mutableStateOf<Catalog?>(null) }
+    val cat = remember(baseCat, receipts) { baseCat?.withSeen(rs.seen()) }
     var items by remember { mutableStateOf(prefs.items) }
     var loading by remember { mutableStateOf(false) }
     var withClub by remember { mutableStateOf(prefs.withClub) }
@@ -87,14 +110,54 @@ fun App() {
     fun refresh() = scope.launch {
         loading = true
         val ok = Repo.refresh(ctx)
-        cat = Repo.catalog(ctx)
+        baseCat = Repo.catalog(ctx)
         loading = false
         if (!ok) Toast.makeText(ctx, "Не удалось обновить — нет интернета?", Toast.LENGTH_SHORT).show()
     }
 
     LaunchedEffect(Unit) {
-        cat = Repo.catalog(ctx)
+        baseCat = Repo.catalog(ctx)
         refresh()
+    }
+
+    // ---- чеки ----
+    var reading by remember { mutableStateOf(false) }
+    var newReceipt by remember { mutableStateOf<Receipt?>(null) }
+    var showReceipt by remember { mutableStateOf<Receipt?>(null) }
+    var photos by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var keyDialog by remember { mutableStateOf(false) }
+    fun readWith(block: suspend (String) -> org.json.JSONObject) = scope.launch {
+        val key = rs.apiKey
+        if (key.isBlank()) { keyDialog = true; return@launch }
+        val c = cat ?: return@launch
+        reading = true
+        try {
+            val o = block(key)
+            newReceipt = ReceiptReader.toReceipt(o, c, System.currentTimeMillis())
+        } catch (e: Exception) {
+            Toast.makeText(ctx, "Не получилось прочитать чек: ${e.message}", Toast.LENGTH_LONG).show()
+        } finally { reading = false }
+    }
+    val shared by MainActivity.sharedUrl
+    LaunchedEffect(shared, cat != null) {
+        val url = shared ?: return@LaunchedEffect
+        if (cat == null) return@LaunchedEffect
+        MainActivity.sharedUrl.value = null
+        tab = 4
+        readWith { key -> ReceiptReader.fromUrl(key, url) }
+    }
+    var camUri by remember { mutableStateOf<Uri?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) camUri?.let { photos = photos + it }
+    }
+    fun shoot() {
+        val f = File(ctx.cacheDir, "receipt_${System.currentTimeMillis()}.jpg")
+        val u = FileProvider.getUriForFile(ctx, "com.printix.supermarket.files", f)
+        camUri = u
+        takePhoto.launch(u)
+    }
+    val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
+        if (uris.isNotEmpty()) photos = photos + uris
     }
 
     val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
@@ -113,6 +176,7 @@ fun App() {
                     Triple("Мои товары", Icons.Filled.Checklist, 1),
                     Triple("Акции", Icons.Filled.LocalOffer, 2),
                     Triple("Поиск", Icons.Filled.Search, 3),
+                    Triple("Чеки", Icons.Filled.Receipt, 4),
                 ).forEach { (label, icon, i) ->
                     NavigationBarItem(selected = tab == i, onClick = { tab = i },
                         icon = { Icon(icon, null) }, label = { Text(label, fontSize = 11.sp) })
@@ -147,6 +211,12 @@ fun App() {
                             Toast.makeText(ctx, "Привязано. Можно выбрать ещё — тогда будет «любой, самый дешёвый»", Toast.LENGTH_SHORT).show()
                         } else openCode = code
                     })
+                else -> ReceiptsScreen(c, receipts, photos, reading,
+                    onKey = { keyDialog = true }, onShoot = { shoot() },
+                    onGallery = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onClearPhotos = { photos = emptyList() },
+                    onReadPhotos = { val ps = photos; readWith { key -> ReceiptReader.fromPhotos(ctx, key, ps) } },
+                    onOpen = { showReceipt = it })
             }
         }
     }
@@ -159,6 +229,61 @@ fun App() {
             onAddMine = { p -> save(items + MyItem(nextId(), p.name, codes = listOf(p.code), inList = true)); openCode = null
                 Toast.makeText(ctx, "Добавлено в список", Toast.LENGTH_SHORT).show() },
             onLink = { p -> linkFor?.let { lf -> upd(lf) { it.copy(codes = (it.codes + p.code).distinct()) } }; openCode = null },
+            onOpen = { openCode = it })
+    }
+
+    if (reading) AlertDialog(onDismissRequest = {}, confirmButton = {},
+        title = { Text("Читаю чек…") },
+        text = { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(12.dp)); Text("Обычно 10–30 секунд") } })
+
+    if (keyDialog) {
+        var k by remember { mutableStateOf(rs.apiKey) }
+        AlertDialog(onDismissRequest = { keyDialog = false },
+            title = { Text("Ключ Claude API") },
+            text = {
+                Column {
+                    Text("Нужен, чтобы читать чеки. Тот же ключ, что в переводчике (начинается с sk-ant-). Хранится только на телефоне.",
+                        fontSize = 13.sp, color = Muted)
+                    OutlinedTextField(k, { k = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, placeholder = { Text("sk-ant-…") })
+                }
+            },
+            confirmButton = { TextButton(onClick = { rs.apiKey = k; keyDialog = false }) { Text("Сохранить") } },
+            dismissButton = { TextButton(onClick = { keyDialog = false }) { Text("Отмена") } })
+    }
+
+    newReceipt?.let { r ->
+        val c = cat ?: return@let
+        ReceiptDialog(c, r, isNew = true, existingCodes = items.flatMap { it.codes }.toSet(),
+            onClose = { newReceipt = null },
+            onSave = { chosen ->
+                val all = rs.receipts + r
+                rs.receipts = all; receipts = all
+                var id = nextId()
+                val have = items.flatMap { it.codes }.toSet()
+                val add = chosen.filter { l -> (l.matched ?: l.code)?.let { it !in have } ?: true }.map { l ->
+                    val code = l.matched ?: l.code
+                    MyItem(id++, code?.let { c.products[it]?.ru } ?: l.ru, codes = listOfNotNull(code), regular = true)
+                }
+                save(items + add)
+                photos = emptyList(); newReceipt = null
+                Toast.makeText(ctx, "Чек сохранён, в «Мои товары» добавлено: ${add.size}", Toast.LENGTH_LONG).show()
+            })
+    }
+    showReceipt?.let { r ->
+        val c = cat ?: return@let
+        ReceiptDialog(c, r, isNew = false, existingCodes = items.flatMap { it.codes }.toSet(),
+            onClose = { showReceipt = null },
+            onSave = { chosen ->
+                var id = nextId()
+                val have = items.flatMap { it.codes }.toSet()
+                val add = chosen.filter { l -> (l.matched ?: l.code)?.let { it !in have } ?: true }.map { l ->
+                    val code = l.matched ?: l.code
+                    MyItem(id++, code?.let { c.products[it]?.ru } ?: l.ru, codes = listOfNotNull(code), regular = true)
+                }
+                save(items + add); showReceipt = null
+                Toast.makeText(ctx, "Добавлено в «Мои товары»: ${add.size}", Toast.LENGTH_SHORT).show()
+            },
+            onDelete = { val all = rs.receipts.filter { it.id != r.id }; rs.receipts = all; receipts = all; showReceipt = null },
             onOpen = { openCode = it })
     }
 
@@ -255,7 +380,7 @@ fun BasketCard(b: Basket) {
     CardBox {
         Text("Сколько выйдет корзина", fontWeight = FontWeight.SemiBold, color = Ink)
         val counted = b.perStore.values.maxOfOrNull { it.second } ?: 0
-        Stores.order.forEach { s ->
+        b.perStore.keys.forEach { s ->
             val (sum, n) = b.perStore[s] ?: (0.0 to 0)
             Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 Text(Stores.name(s), Modifier.weight(1f), color = Ink)
@@ -467,13 +592,13 @@ fun SearchScreen(cat: Catalog, query: String, onQuery: (String) -> Unit, linking
         }
         items(results, key = { it.code }) { p ->
             val promo = cat.promosByCode[p.code].orEmpty().isNotEmpty()
-            val bestStore = Stores.order.mapNotNull { s -> cat.bestIn(p.code, s)?.let { s to it } }.minByOrNull { it.second }
+            val bestStore = cat.storeOrder.mapNotNull { s -> cat.bestIn(p.code, s)?.let { s to it } }.minByOrNull { it.second }
             CardBox(onClick = { onPick(p.code) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(p.name, color = Ink, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (p.hasRu) Text(p.he, fontSize = 11.sp, color = Muted, maxLines = 1)
-                        Text(Stores.order.filter { it in p.price }.joinToString("  ") { "${Stores.name(it)} ${fmt(p.price[it]!!)}" },
+                        Text(cat.storeOrder.filter { it in p.price }.joinToString("  ") { "${Stores.name(it)} ${fmt(p.price[it]!!)}" },
                             fontSize = 12.sp, color = Muted)
                     }
                     Column(horizontalAlignment = Alignment.End) {
@@ -510,8 +635,8 @@ fun ProductDialog(cat: Catalog, code: String, withClub: Boolean, linkingTitle: S
                 }
                 CardBox {
                     Text("Цены", fontWeight = FontWeight.SemiBold, color = Ink)
-                    val min = Stores.order.mapNotNull { cat.bestIn(code, it, withClub) }.minOrNull()
-                    Stores.order.forEach { s ->
+                    val min = cat.storeOrder.mapNotNull { cat.bestIn(code, it, withClub) }.minOrNull()
+                    cat.storeOrder.forEach { s ->
                         val reg = p.price[s]
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(Stores.full[s] ?: s, Modifier.weight(1f), fontSize = 14.sp, color = Ink)
@@ -522,6 +647,7 @@ fun ProductDialog(cat: Catalog, code: String, withClub: Boolean, linkingTitle: S
                                     color = if (best == min) Good else Ink)
                                 if (best < reg) Text("обычно ${fmt(reg)} ₪", fontSize = 11.sp, color = Muted, textDecoration = TextDecoration.LineThrough)
                                 p.unitPrice[s]?.let { Text("${fmt(it)} ₪ ${p.uomRu}", fontSize = 11.sp, color = Muted) }
+                                cat.seenDates[code]?.get(s)?.let { Text("по чеку ${it.substring(8, 10)}.${it.substring(5, 7)}", fontSize = 11.sp, color = Muted) }
                             }
                         }
                     }
@@ -612,6 +738,123 @@ fun ItemDialog(cat: Catalog, item: MyItem, withClub: Boolean, onClose: () -> Uni
                     TextButton(onClick = onDelete) { Text("Удалить", color = Sale) }
                     Spacer(Modifier.weight(1f))
                     Button(onClick = { onSave(result()); onClose() }) { Text("Готово") }
+                }
+            }
+        }
+    }
+}
+
+// ---------- Экран «Чеки» ----------
+
+@Composable
+fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, reading: Boolean, onKey: () -> Unit, onShoot: () -> Unit,
+                   onGallery: () -> Unit, onClearPhotos: () -> Unit, onReadPhotos: () -> Unit, onOpen: (Receipt) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Header("Чеки", "покупки и цены из чеков") {
+                IconButton(onClick = onKey) { Icon(Icons.Filled.Settings, "Ключ Claude API") }
+            }
+        }
+        item {
+            CardBox {
+                Text("Электронный чек", fontWeight = FontWeight.SemiBold, color = Ink)
+                Text("Открой SMS с чеком → нажми и держи ссылку → «Поделиться» → «Супер». Чек прочитается сам.",
+                    fontSize = 13.sp, color = Muted)
+            }
+            CardBox {
+                Text("Бумажный чек", fontWeight = FontWeight.SemiBold, color = Ink)
+                Text("Сфотографируй ровно, при хорошем свете. Длинный чек — несколькими фото сверху вниз.", fontSize = 13.sp, color = Muted)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onShoot) { Icon(Icons.Filled.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text(if (photos.isEmpty()) "Снять" else "Ещё фото") }
+                    OutlinedButton(onClick = onGallery) { Icon(Icons.Filled.Image, null); Spacer(Modifier.width(6.dp)); Text("Из галереи") }
+                }
+                if (photos.isNotEmpty()) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Фото: ${photos.size}", Modifier.weight(1f), color = Ink)
+                    TextButton(onClick = onClearPhotos) { Text("Сбросить") }
+                    Button(onClick = onReadPhotos, enabled = !reading) { Text("Прочитать") }
+                }
+            }
+        }
+        if (receipts.isNotEmpty()) {
+            item {
+                val month = receipts.filter { it.date.take(7) == receipts.maxOf { r -> r.date }.take(7) }
+                Text("Чеков: ${receipts.size} · за последний месяц ${fmt(Math.round(month.sumOf { it.total } * 100) / 100.0)} ₪",
+                    color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+            items(receipts.sortedByDescending { it.date + it.id }, key = { it.id }) { r ->
+                CardBox(onClick = { onOpen(r) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (r.store == "?") r.storeName.ifBlank { "Магазин?" } else Stores.name(r.store), fontWeight = FontWeight.Medium, color = Ink)
+                            Text("${r.date.substring(8, 10)}.${r.date.substring(5, 7)}.${r.date.substring(0, 4)} · товаров ${r.lines.size}, " +
+                                "найдено ${r.lines.count { it.matched != null && cat.products.containsKey(it.matched) }}", fontSize = 12.sp, color = Muted)
+                        }
+                        Text("${fmt(r.total)} ₪", fontWeight = FontWeight.Bold, color = Ink)
+                    }
+                }
+            }
+        } else item {
+            Text("Пока нет чеков. Каждый чек добавляет твои покупки в «Мои товары» уже привязанными, " +
+                "а цены Merkaza и Лаава из чеков попадают в сравнение.", color = Muted, modifier = Modifier.padding(16.dp))
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+fun ReceiptDialog(cat: Catalog, r: Receipt, isNew: Boolean, existingCodes: Set<String>, onClose: () -> Unit,
+                  onSave: (List<ReceiptLine>) -> Unit, onDelete: (() -> Unit)? = null, onOpen: ((String) -> Unit)? = null) {
+    // по умолчанию отмечаем то, чего ещё нет в «Моих товарах»
+    var checked by remember(r.id) { mutableStateOf(r.lines.indices.filter { i -> (r.lines[i].matched ?: r.lines[i].code)?.let { it !in existingCodes } ?: true }.toSet()) }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = Ground) {
+            Column {
+                Row(Modifier.fillMaxWidth().background(Color.White).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Закрыть") }
+                    Column(Modifier.weight(1f)) {
+                        Text((if (r.store == "?") r.storeName else Stores.full[r.store] ?: r.storeName), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Text("${r.date} · итого ${fmt(r.total)} ₪" + (if (r.discounts > 0) " · скидки ${fmt(r.discounts)} ₪" else ""), fontSize = 12.sp, color = Muted)
+                    }
+                    if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Удалить чек", tint = Muted) }
+                }
+                if (r.store == "?") Text("Не понял, какой это магазин — цены из чека не пойдут в сравнение, но товары добавить можно.",
+                    fontSize = 12.sp, color = Sale, modifier = Modifier.padding(12.dp))
+                LazyColumn(Modifier.weight(1f)) {
+                    items(r.lines.indices.toList()) { i ->
+                        val l = r.lines[i]
+                        val p = l.matched?.let { cat.products[it] }
+                        val code = l.matched ?: l.code
+                        val have = code != null && code in existingCodes
+                        CardBox(onClick = if (p != null && onOpen != null) { { onOpen(p.code) } } else null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(i in checked, { on -> checked = if (on) checked + i else checked - i })
+                                Column(Modifier.weight(1f)) {
+                                    Text(p?.ru ?: l.ru, color = Ink, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(l.name, fontSize = 11.sp, color = Muted, maxLines = 1)
+                                    val cmp = p?.let { pr ->
+                                        cat.storeOrder.filter { it != r.store }.mapNotNull { s -> cat.bestIn(pr.code, s)?.let { s to it } }
+                                            .minByOrNull { it.second }
+                                    }
+                                    Text(buildString {
+                                        append(if (l.weighted) "${fmt(l.qty)} кг × ${fmt(l.unit)}" else "${fmt(l.qty)} × ${fmt(l.unit)}")
+                                        append(" = ${fmt(l.sum)} ₪")
+                                        if (cmp != null && cmp.second < l.unit - 0.009) append(" · в ${Stores.name(cmp.first)} ${fmt(Math.round(cmp.second * 100) / 100.0)}")
+                                    }, fontSize = 12.sp, color = if (cmp != null && cmp.second < l.unit - 0.009) Sale else Muted)
+                                }
+                                when {
+                                    have -> Badge("уже есть", Muted)
+                                    p != null -> Badge("найден", Good)
+                                    else -> Badge("без привязки", Muted)
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Выбрано: ${checked.size}", Modifier.weight(1f), color = Muted)
+                    Button(onClick = { onSave(checked.sorted().map { r.lines[it] }) }) {
+                        Text(if (isNew) "Сохранить чек и добавить" else "Добавить в мои товары")
+                    }
                 }
             }
         }

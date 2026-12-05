@@ -14,12 +14,13 @@ import java.util.zip.GZIPInputStream
 
 object Stores {
     val order = listOf("K", "S", "D")
-    val names = mapOf("K" to "King Store", "S" to "Кешет", "D" to "Дабах", "M" to "Merkaza")
+    val names = mapOf("K" to "King Store", "S" to "Кешет", "D" to "Дабах", "M" to "Merkaza", "L" to "Лаав")
     val full = mapOf(
         "K" to "King Store · Офер Центр",
         "S" to "Кешет Теамим · Амаль 1",
         "D" to "Дабах · Назарет",
         "M" to "Merkaza · Ноф а-Галиль",
+        "L" to "Махсанэй Лаав",
     )
     fun name(k: String) = names[k] ?: k
 }
@@ -76,7 +77,25 @@ class Catalog(
     val products: Map<String, Product>,
     val promos: List<Promo>,
     val merkaza: List<MerkazaDeal>,
+    val seenDates: Map<String, Map<String, String>> = emptyMap(), // цены из моих чеков: код -> магазин -> дата
 ) {
+    /** Магазины для сравнения: три с открытыми файлами + Merkaza/Лаав, если есть цены из чеков */
+    val storeOrder: List<String> by lazy { Stores.order + listOf("M", "L").filter { s -> seenDates.values.any { s in it } } }
+
+    fun withSeen(seen: Map<String, Seen>): Catalog {
+        if (seen.isEmpty()) return this
+        val prods = HashMap(products)
+        val dates = HashMap<String, Map<String, String>>()
+        for ((code, s) in seen) {
+            val extra = s.prices.filterKeys { it == "M" || it == "L" }
+            if (extra.isEmpty()) continue
+            val base = prods[code] ?: Product(code, s.he, s.ru, "", "", null, "", s.weighted, emptyMap(), emptyMap())
+            prods[code] = base.copy(price = base.price + extra.mapValues { it.value.first })
+            dates[code] = extra.mapValues { it.value.second }
+        }
+        return Catalog(built, prods, promos, merkaza, dates)
+    }
+
     val promosByCode: Map<String, List<Promo>> by lazy {
         val m = HashMap<String, MutableList<Promo>>()
         promos.forEach { p -> p.items.forEach { c -> m.getOrPut(c) { mutableListOf() }.add(p) } }
@@ -331,7 +350,7 @@ data class Basket(val perStore: Map<String, Pair<Double, Int>>, val splitTotal: 
 
 fun basket(cat: Catalog, list: List<MyItem>, withClub: Boolean): Basket {
     val active = list.filter { it.inList && !it.done }
-    val per = Stores.order.associateWith { 0.0 to 0 }.toMutableMap()
+    val per = cat.storeOrder.associateWith { 0.0 to 0 }.toMutableMap()
     var split = 0.0
     val splitStores = mutableMapOf<String, Int>()
     var unlinked = 0
@@ -339,7 +358,7 @@ fun basket(cat: Catalog, list: List<MyItem>, withClub: Boolean): Basket {
         if (it.codes.isEmpty()) { unlinked++; continue }
         val o = offers(cat, it, withClub)
         if (o.isEmpty()) { unlinked++; continue }
-        Stores.order.forEach { s -> o[s]?.let { off -> per[s] = (per[s]!!.first + off.best) to (per[s]!!.second + 1) } }
+        cat.storeOrder.forEach { s -> o[s]?.let { off -> per[s] = (per[s]!!.first + off.best) to (per[s]!!.second + 1) } }
         val b = o.values.minBy { it.best }
         split += b.best
         splitStores[b.store] = (splitStores[b.store] ?: 0) + 1

@@ -41,7 +41,7 @@ object Alerts {
     private const val CHANNEL = "deals"
 
     suspend fun check(ctx: Context) {
-        val cat = Repo.catalog(ctx) ?: return
+        val cat = Repo.catalog(ctx)?.withSeen(ReceiptStore(ctx).seen()) ?: return
         val prefs = Prefs(ctx)
         val withClub = prefs.withClub
         val lines = mutableListOf<String>()
