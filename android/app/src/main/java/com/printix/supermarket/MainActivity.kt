@@ -16,10 +16,12 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -83,7 +85,7 @@ class MainActivity : ComponentActivity() {
         CheckWorker.schedule(this)
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Good, secondary = Sale, background = Ground, surface = CardBg)) {
-                App()
+                Box(Modifier.fillMaxSize()) { App() }
             }
         }
     }
@@ -685,10 +687,10 @@ fun ProductDialog(cat: Catalog, code: String, withClub: Boolean, linkingTitle: S
     LaunchedEffect(code) { hist = Repo.history(ctx, code) }
     val similar = remember(cat, code) { cat.cheaperSimilar(p) }
     val promos = cat.promosByCode[code].orEmpty()
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Ground) {
+    FullScreen(onClose) {
+        Box(Modifier.fillMaxSize().background(Ground)) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Row(Modifier.fillMaxWidth().background(Color.White).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().background(Color.White).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Закрыть") }
                     Column(Modifier.weight(1f)) {
                         Text(p.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
@@ -743,7 +745,7 @@ fun ProductDialog(cat: Catalog, code: String, withClub: Boolean, linkingTitle: S
                         }
                     }
                 }
-                Column(Modifier.navigationBarsPadding().padding(12.dp)) {
+                Column(Modifier.padding(12.dp)) {
                     if (linkingTitle != null) Button(onClick = { onLink(p) }, Modifier.fillMaxWidth()) { Text("Привязать к «$linkingTitle»") }
                     else Button(onClick = { onAddMine(p) }, Modifier.fillMaxWidth()) { Text("Добавить в список и мои товары") }
                     Text("Штрихкод: $code", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 8.dp))
@@ -876,10 +878,10 @@ fun ReceiptDialog(cat: Catalog, r: Receipt, isNew: Boolean, existingCodes: Set<S
                   onSave: (List<ReceiptLine>) -> Unit, onDelete: (() -> Unit)? = null, onOpen: ((String) -> Unit)? = null) {
     // по умолчанию отмечаем то, чего ещё нет в «Моих товарах»
     var checked by remember(r.id) { mutableStateOf(r.lines.indices.filter { i -> (r.lines[i].matched ?: r.lines[i].code)?.let { it !in existingCodes } ?: true }.toSet()) }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Ground) {
+    FullScreen(onClose) {
+        Box(Modifier.fillMaxSize().background(Ground)) {
             Column {
-                Row(Modifier.fillMaxWidth().background(Color.White).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().background(Color.White).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Закрыть") }
                     Column(Modifier.weight(1f)) {
                         Text((if (r.store == "?") r.storeName else Stores.full[r.store] ?: r.storeName), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
@@ -920,7 +922,7 @@ fun ReceiptDialog(cat: Catalog, r: Receipt, isNew: Boolean, existingCodes: Set<S
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().background(Color.White).navigationBarsPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Выбрано: ${checked.size}", Modifier.weight(1f), color = Muted)
                     Button(onClick = { onSave(checked.sorted().map { r.lines[it] }) }) {
                         Text(if (isNew) "Сохранить чек и добавить" else "Добавить в мои товары")
@@ -938,10 +940,10 @@ fun ReceiptDialog(cat: Catalog, r: Receipt, isNew: Boolean, existingCodes: Set<S
 fun WebReceiptDialog(url: String, onClose: () -> Unit, onText: (String) -> Unit) {
     var web by remember { mutableStateOf<WebView?>(null) }
     var loaded by remember { mutableStateOf(false) }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Color.White) {
+    FullScreen(onClose) {
+        Box(Modifier.fillMaxSize().background(Color.White)) {
             Column {
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Закрыть") }
                     Text(if (loaded) "Чек открыт" else "Открываю чек…", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = Ink)
                 }
@@ -967,9 +969,19 @@ fun WebReceiptDialog(url: String, onClose: () -> Unit, onText: (String) -> Unit)
                         }
                     },
                     enabled = loaded,
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp).height(56.dp),
+                    modifier = Modifier.fillMaxWidth().padding(12.dp).height(56.dp),
                 ) { Text("Прочитать этот чек", fontSize = 17.sp) }
             }
         }
     }
+}
+
+
+/** Полноэкранное окно внутри приложения (не отдельное окно Android) — так оно точно не заходит под системные панели */
+@Composable
+fun FullScreen(onClose: () -> Unit, content: @Composable () -> Unit) {
+    BackHandler(onBack = onClose)
+    // перехватываем нажатия, чтобы они не проходили на экран под окном
+    Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+        .background(Ground).systemBarsPadding().imePadding()) { content() }
 }
