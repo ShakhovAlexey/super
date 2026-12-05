@@ -14,7 +14,7 @@ import urllib.request
 
 API = "https://api.anthropic.com/v1/messages"
 MODEL = os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5")
-LIMIT = int(os.environ.get("TRANSLATE_LIMIT", "4000"))
+LIMIT = int(os.environ.get("TRANSLATE_LIMIT", "9000"))
 BATCH = 50
 WORKERS = 6
 
@@ -24,13 +24,21 @@ PROMPT = (
     "вес/объём. Сокращения вроде ג' = г, מל = мл, יח = шт. Не добавляй ничего лишнего. "
     "Ответь ТОЛЬКО JSON-массивом строк той же длины и в том же порядке, что и вход.\n\n"
 )
+PROMO_PROMPT = (
+    "Переведи описания акций израильского супермаркета с иврита на русский. "
+    "ОБЯЗАТЕЛЬНО сохрани условия и цены: «2 ב 14.90» = «2 за 14.90 ₪», «ב 39.90» = «за 39.90 ₪», "
+    "«ל 100 גר» = «за 100 г», «השני ב-50%» = «второй за полцены», «1+1» оставь как есть. "
+    "Пиши коротко, марки латиницей или как принято по-русски. "
+    "Ответь ТОЛЬКО JSON-массивом строк той же длины и в том же порядке, что и вход.\n\n"
+)
+PROMO_KEY = "P|"  # переводы акций храним с этой приставкой, отдельно от названий товаров
 
 
-def ask(names, key):
+def ask(names, key, prompt=PROMPT):
     body = json.dumps({
         "model": MODEL,
         "max_tokens": 12000,
-        "messages": [{"role": "user", "content": PROMPT + json.dumps(names, ensure_ascii=False)}],
+        "messages": [{"role": "user", "content": prompt + json.dumps(names, ensure_ascii=False)}],
     }).encode()
     req = urllib.request.Request(API, data=body, headers={
         "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
@@ -65,21 +73,23 @@ def main(out="out"):
             if len(todo) >= LIMIT:
                 break
         # описания акций тоже переводим (они короткие)
+        promo_todo, promo_seen = [], set()
         for p in promos:
-            if p["d"] and p["d"] not in ru and p["d"] not in seen and len(todo) < LIMIT + 3000:
-                seen.add(p["d"])
-                todo.append(p["d"])
+            if p["d"] and PROMO_KEY + p["d"] not in ru and p["d"] not in promo_seen and len(promo_todo) < 4000:
+                promo_seen.add(p["d"])
+                promo_todo.append(p["d"])
         done = 0
         started = time.time()
         stop = {"key": False}
 
-        def run(chunk, depth=0):
+        def run(job, depth=0):
+            chunk, prompt = job
             """Перевести пачку; если ответ обрезан — поделить пополам."""
             if stop["key"] or time.time() - started > 20 * 60:
                 return {}
             for attempt in range(3):
                 try:
-                    return dict(zip(chunk, ask(chunk, key)))
+                    return dict(zip(chunk, ask(chunk, key, prompt)))
                 except urllib.error.HTTPError as e:
                     if e.code in (400, 401, 403, 404):
                         print(f"ПЕРЕВОД ОСТАНОВЛЕН: запрос не принят (HTTP {e.code}) {e.read()[:200]!r}")
@@ -89,7 +99,7 @@ def main(out="out"):
                 except (ValueError, json.JSONDecodeError):
                     if len(chunk) > 5 and depth < 4:
                         half = len(chunk) // 2
-                        return {**run(chunk[:half], depth + 1), **run(chunk[half:], depth + 1)}
+                        return {**run((chunk[:half], prompt), depth + 1), **run((chunk[half:], prompt), depth + 1)}
                     return {}
                 except Exception as e:
                     print("перевод: ошибка", repr(e)[:200], file=sys.stderr)
@@ -97,12 +107,14 @@ def main(out="out"):
             return {}
 
         from concurrent.futures import ThreadPoolExecutor
-        chunks = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]
+        jobs = [(promo_todo[i:i + BATCH], PROMO_PROMPT) for i in range(0, len(promo_todo), BATCH)]
+        jobs += [(todo[i:i + BATCH], PROMPT) for i in range(0, len(todo), BATCH)]
         with ThreadPoolExecutor(WORKERS) as pool:
-            for res in pool.map(run, chunks):
+            for job, res in zip(jobs, pool.map(run, jobs)):
+                prefix = PROMO_KEY if job[1] is PROMO_PROMPT else ""
                 for he, r in res.items():
                     if isinstance(r, str) and r.strip():
-                        ru[he] = r.strip()
+                        ru[prefix + he] = r.strip()
                         done += 1
         if time.time() - started > 20 * 60:
             print("перевод: лимит времени 20 минут, остальное — в следующий раз")
@@ -114,8 +126,8 @@ def main(out="out"):
         if rec["n"] in ru:
             rec["ru"] = ru[rec["n"]]
     for p in promos:
-        if p["d"] in ru:
-            p["ru"] = ru[p["d"]]
+        if PROMO_KEY + p["d"] in ru:
+            p["ru"] = ru[PROMO_KEY + p["d"]]
     with gzip.open(os.path.join(out, "items.json.gz"), "wt", encoding="utf-8") as f:
         json.dump(items_doc, f, ensure_ascii=False, separators=(",", ":"))
     with gzip.open(os.path.join(out, "promos.json.gz"), "wt", encoding="utf-8") as f:
