@@ -25,7 +25,19 @@
             <intent-filter android:label="Прочитать чек">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/*" />
+            </intent-filter>
+            <intent-filter android:label="Прочитать чек">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- «Открыть в приложении» для ссылок на электронные чеки -->
+            <intent-filter android:label="Прочитать чек">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="public.pairzon.com" />
             </intent-filter>
         </activity>
         <provider

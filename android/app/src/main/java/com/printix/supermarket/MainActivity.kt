@@ -63,15 +63,23 @@ val Club = Color(0xFF6D28D9)
 class MainActivity : ComponentActivity() {
     companion object { val sharedUrl = mutableStateOf<String?>(null) }
 
+    /** Достать ссылку из «Поделиться»: браузеры кладут её в разные места */
     private fun readShare(i: Intent?) {
-        if (i?.action == Intent.ACTION_SEND) {
-            val t = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
-            Regex("https?://\\S+").find(t)?.value?.let { sharedUrl.value = it }
-        }
+        if (i == null || i.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_VIEW, Intent.ACTION_PROCESS_TEXT)) return
+        val parts = mutableListOf<String>()
+        i.getStringExtra(Intent.EXTRA_TEXT)?.let { parts += it }
+        i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let { parts += it }
+        i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.let { parts += it }
+        i.getStringExtra(Intent.EXTRA_SUBJECT)?.let { parts += it }
+        i.dataString?.let { parts += it }
+        i.clipData?.let { c -> for (k in 0 until c.itemCount) { c.getItemAt(k).let { it.text?.toString()?.let(parts::add); it.uri?.toString()?.let(parts::add) } } }
+        val all = parts.joinToString(" ")
+        sharedUrl.value = all.ifBlank { "(пусто: ${i.action}, ${i.type})" }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         readShare(intent)
     }
 
@@ -174,8 +182,15 @@ fun App() {
         if (cat == null) return@LaunchedEffect
         MainActivity.sharedUrl.value = null
         tab = 4
+        val link = Regex("https?://[^\\s\"'<>]+").find(url)?.value
+            ?: Regex("(?:www\\.)?[a-z0-9.-]+\\.[a-z]{2,}/[^\\s\"'<>]*", RegexOption.IGNORE_CASE).find(url)?.value?.let { "https://$it" }
+        if (link == null) {
+            error = "В «Поделиться» не пришла ссылка. Вот что пришло:\n\n${url.take(500)}\n\nСделай скриншот этого окна и пришли Claude."
+            return@LaunchedEffect
+        }
+        Toast.makeText(ctx, "Открываю чек…", Toast.LENGTH_SHORT).show()
         if (rs.apiKey.isBlank()) keyDialog = true
-        webUrl = url
+        webUrl = link
     }
     var camUri by remember { mutableStateOf<Uri?>(null) }
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
