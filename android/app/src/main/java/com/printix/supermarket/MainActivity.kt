@@ -95,6 +95,7 @@ fun App() {
     val prefs = remember { Prefs(ctx) }
     val scope = rememberCoroutineScope()
     val rs = remember { ReceiptStore(ctx) }
+    var error by remember { mutableStateOf<String?>(null) }
     var receipts by remember { mutableStateOf(rs.receipts) }
     var baseCat by remember { mutableStateOf<Catalog?>(null) }
     val cat = remember(baseCat, receipts) { baseCat?.withSeen(rs.seen()) }
@@ -123,6 +124,27 @@ fun App() {
         refresh()
     }
 
+    // ---- обновление приложения ----
+    var newBuild by remember { mutableStateOf<Long?>(null) }
+    var updProgress by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(Unit) {
+        val latest = Updater.latestBuild()
+        if (latest != null && latest > Updater.currentBuild(ctx)) newBuild = latest
+    }
+    fun doUpdate() = scope.launch {
+        if (!Updater.canInstall(ctx)) {
+            Toast.makeText(ctx, "Разреши «Супер» устанавливать приложения и нажми «Обновить» ещё раз", Toast.LENGTH_LONG).show()
+            Updater.askInstallPermission(ctx); return@launch
+        }
+        updProgress = 0
+        try {
+            val f = Updater.download(ctx) { updProgress = it }
+            Updater.install(ctx, f)
+        } catch (e: Exception) {
+            error = "Не удалось скачать обновление: ${e.message}"
+        } finally { updProgress = null }
+    }
+
     // ---- чеки ----
     var reading by remember { mutableStateOf(false) }
     var newReceipt by remember { mutableStateOf<Receipt?>(null) }
@@ -130,7 +152,6 @@ fun App() {
     var photos by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var keyDialog by remember { mutableStateOf(false) }
     var webUrl by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
     fun readWith(block: suspend (String) -> org.json.JSONObject) = scope.launch {
         val key = rs.apiKey
         if (key.isBlank()) { keyDialog = true; return@launch }
@@ -177,6 +198,16 @@ fun App() {
 
     Scaffold(
         containerColor = Ground,
+        topBar = {
+            newBuild?.let { b ->
+                Row(Modifier.fillMaxWidth().background(Good).statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(updProgress?.let { "Скачиваю обновление… $it%" } ?: "Есть новая версия (сборка $b)",
+                        Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold)
+                    if (updProgress == null) TextButton(onClick = { doUpdate() }) { Text("Обновить", color = Color.White, fontWeight = FontWeight.Bold) }
+                }
+            }
+        },
         bottomBar = {
             NavigationBar(containerColor = Color.White) {
                 listOf(
