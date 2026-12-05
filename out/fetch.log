@@ -1,0 +1,80 @@
+Logger       2026-12-05 10:06:00,274 DEBUG    [MainThread] logger.py:debug File size is 364781 bytes.
+Logger       2026-12-05 10:06:00,296 DEBUG    [MainThread] logger.py:debug Saved http://kingstore.binaprojects.com//Download.aspx?FileNm=PriceFull7290058108879-000-012-20261204-051245.GZ to /home/runner/work/super/super/raw/KING_STORE/PriceFull7290058108879-000-012-20261204-051245.xml sha256=4ba63c298d769e92aa88e34750280fa3818de51759181dab7616a18806e6449c
+KING_STORE PRICE_FULL_FILE PriceFull7290058108879-000-012-20261204-051245.xml ok
+Logger       2026-12-05 10:06:00,299 INFO     [MainThread] logger.py:info Found the following files in /home/runner/work/super/super/raw/KING_STORE
+Logger       2026-12-05 10:06:00,300 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/KING_STORE/PriceFull7290058108879-000-012-20261204-051245.xml: size 7178670
+Logger       2026-12-05 10:06:00,300 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/KING_STORE/PriceFull7290058108879-000-012-20261205-051327.xml: size 14327219
+Logger       2026-12-05 10:06:00,300 INFO     [MainThread] logger.py:info Folder /home/runner/work/super/super/raw/KING_STORE: Num of Files= 2,Size= 14327219 MB
+KING_STORE PRICE_FULL_FILE files: 2
+Logger       2026-12-05 10:06:00,301 INFO     [MainThread] logger.py:info Initialized KingStore scraper withoutput: disk:/home/runner/work/super/super/raw/KING_STOREstatus database: Nonefile output: <il_supermarket_scarper.utils.files.file_output.DiskFileOutput object at 0x73aa237eb680>
+Logger       2026-12-05 10:06:00,303 DEBUG    [CancellableRequest] logger.py:debug Didn't find cookie file
+Logger       2026-12-05 10:06:00,303 DEBUG    [CancellableRequest] logger.py:debug On a new Session requesting url: method=GET, url=http://kingstore.binaprojects.com/MainIO_Hok.aspx?_=7290058108879&wReshet=%D7%94%D7%9B%D7%9C&WFileType=5&WDate=&WStore=12, body=None
+Logger       2026-12-05 10:06:01,252 DEBUG    [MainThread] logger.py:debug Processing http://kingstore.binaprojects.com//Download.aspx?FileNm=PromoFull7290058108879-000-012-20261205-051327.GZ (in-memory)
+Logger       2026-12-05 10:06:01,252 DEBUG    [CancellableRequest] logger.py:debug On a new Session requesting url: method=GET, url=http://kingstore.binaprojects.com//Download.aspx?FileNm=PromoFull7290058108879-000-012-20261205-051327.GZ, body=None
+Logger       2026-12-05 10:06:01,256 DEBUG    [MainThread] logger.py:debug Processing http://kingstore.binaprojects.com//Download.aspx?FileNm=PromoFull7290058108879-000-012-20261204-051245.GZ (in-memory)
+Logger       2026-12-05 10:06:01,257 DEBUG    [CancellableRequest] logger.py:debug On a new Session requesting url: method=GET, url=http://kingstore.binaprojects.com//Download.aspx?FileNm=PromoFull7290058108879-000-012-20261204-051245.GZ, body=None
+Logger       2026-12-05 10:06:02,203 DEBUG    [MainThread] logger.py:debug Found spath: [{'SPath': 'https://kingstore.binaprojects.com/Download/PromoFull7290058108879-000-012-20261205-051327.GZ'}]
+Logger       2026-12-05 10:06:02,211 DEBUG    [MainThread] logger.py:debug Found spath: [{'SPath': 'https://kingstore.binaprojects.com/Download/PromoFull7290058108879-000-012-20261204-051245.GZ'}]
+Logger       2026-12-05 10:06:02,935 DEBUG    [MainThread] logger.py:debug File size is 43060 bytes.
+Logger       2026-12-05 10:06:02,941 DEBUG    [MainThread] logger.py:debug File size is 43151 bytes.
+Logger       2026-12-05 10:06:02,942 DEBUG    [MainThread] logger.py:debug Saved http://kingstore.binaprojects.com//Download.aspx?FileNm=PromoFull7290058108879-000-012-20261205-051327.GZ to /home/runner/work/super/super/raw/KING_STORE/PromoFull7290058108879-000-012-20261205-051327.xml sha256=10bf8c5099f4b63e97f79e02f1b529ee8faf26597ec032a764d23bc52934db69
+KING_STORE PROMO_FULL_FILE PromoFull7290058108879-000-012-20261205-051327.xml ok
+Logger       2026-12-05 10:06:02,947 DEBUG    [MainThread] logger.py:debug Saved http://kingstore.binaprojects.com//Download.aspx?FileNm=PromoFull7290058108879-000-012-20261204-051245.GZ to /home/runner/work/super/super/raw/KING_STORE/PromoFull7290058108879-000-012-20261204-051245.xml sha256=daf4be9442a5727810c6e5631de12f59edc1576b72d07ee63d483b56abbf9557
+KING_STORE PROMO_FULL_FILE PromoFull7290058108879-000-012-20261204-051245.xml ok
+Logger       2026-12-05 10:06:02,949 INFO     [MainThread] logger.py:info Found the following files in /home/runner/work/super/super/raw/KING_STORE
+Logger       2026-12-05 10:06:02,949 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/KING_STORE/PriceFull7290058108879-000-012-20261204-051245.xml: size 7178670
+Logger       2026-12-05 10:06:02,949 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/KING_STORE/PromoFull7290058108879-000-012-20261204-051245.xml: size 8502559
+Logger       2026-12-05 10:06:02,949 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/KING_STORE/PromoFull7290058108879-000-012-20261205-051327.xml: size 9824673
+Logger       2026-12-05 10:06:02,949 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/KING_STORE/PriceFull7290058108879-000-012-20261205-051327.xml: size 16973222
+Logger       2026-12-05 10:06:02,949 INFO     [MainThread] logger.py:info Folder /home/runner/work/super/super/raw/KING_STORE: Num of Files= 4,Size= 16973222 MB
+KING_STORE PROMO_FULL_FILE files: 2
+Logger       2026-12-05 10:06:02,950 INFO     [MainThread] logger.py:info Initialized Keshet scraper withoutput: disk:/home/runner/work/super/super/raw/KESHETstatus database: Nonefile output: <il_supermarket_scarper.utils.files.file_output.DiskFileOutput object at 0x73aa237eb680>
+Logger       2026-12-05 10:06:02,951 INFO     [MainThread] logger.py:info Open async connection to FTP server with url.retail.publishedprices.co.il , username: Keshet , password: 
+Logger       2026-12-05 10:06:07,942 DEBUG    [MainThread] logger.py:debug Start persisting file PriceFull7290785400000-008-202612050010.gz (in-memory)
+Logger       2026-12-05 10:06:07,942 INFO     [MainThread] logger.py:info Downloading file from FTP server to memory: url.retail.publishedprices.co.il , username: Keshet , password: , file: PriceFull7290785400000-008-202612050010.gz
+Logger       2026-12-05 10:06:17,447 DEBUG    [MainThread] logger.py:debug File size is 734248 bytes.
+Logger       2026-12-05 10:06:17,481 DEBUG    [MainThread] logger.py:debug Saved  to /home/runner/work/super/super/raw/KESHET/PriceFull7290785400000-008-202612050010.xml sha256=ca2602b5eb311d8d2a1c0c8ed42fe56e5da7246b9ad7c25c89ce10b442904542
+Logger       2026-12-05 10:06:17,484 DEBUG    [MainThread] logger.py:debug Done persisting file PriceFull7290785400000-008-202612050010.gz
+KESHET PRICE_FULL_FILE PriceFull7290785400000-008-202612050010.xml ok
+Logger       2026-12-05 10:06:17,486 INFO     [MainThread] logger.py:info Found the following files in /home/runner/work/super/super/raw/KESHET
+Logger       2026-12-05 10:06:17,486 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/KESHET/PriceFull7290785400000-008-202612050010.xml: size 8950997
+Logger       2026-12-05 10:06:17,486 INFO     [MainThread] logger.py:info Folder /home/runner/work/super/super/raw/KESHET: Num of Files= 1,Size= 8950997 MB
+KESHET PRICE_FULL_FILE files: 1
+Logger       2026-12-05 10:06:17,487 INFO     [MainThread] logger.py:info Initialized Keshet scraper withoutput: disk:/home/runner/work/super/super/raw/KESHETstatus database: Nonefile output: <il_supermarket_scarper.utils.files.file_output.DiskFileOutput object at 0x73aa225f0d40>
+Logger       2026-12-05 10:06:17,488 INFO     [MainThread] logger.py:info Open async connection to FTP server with url.retail.publishedprices.co.il , username: Keshet , password: 
+Logger       2026-12-05 10:06:21,866 DEBUG    [MainThread] logger.py:debug Start persisting file PromoFull7290785400000-008-202612050011.gz (in-memory)
+Logger       2026-12-05 10:06:21,867 INFO     [MainThread] logger.py:info Downloading file from FTP server to memory: url.retail.publishedprices.co.il , username: Keshet , password: , file: PromoFull7290785400000-008-202612050011.gz
+Logger       2026-12-05 10:06:27,845 DEBUG    [MainThread] logger.py:debug File size is 249782 bytes.
+Logger       2026-12-05 10:06:27,857 DEBUG    [MainThread] logger.py:debug Saved  to /home/runner/work/super/super/raw/KESHET/PromoFull7290785400000-008-202612050011.xml sha256=8104d135a3719cd0036450e08c6fee797e567568c05270540c79f9f8d81c1798
+Logger       2026-12-05 10:06:27,859 DEBUG    [MainThread] logger.py:debug Done persisting file PromoFull7290785400000-008-202612050011.gz
+KESHET PROMO_FULL_FILE PromoFull7290785400000-008-202612050011.xml ok
+Logger       2026-12-05 10:06:27,860 INFO     [MainThread] logger.py:info Found the following files in /home/runner/work/super/super/raw/KESHET
+Logger       2026-12-05 10:06:27,860 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/KESHET/PromoFull7290785400000-008-202612050011.xml: size 4379455
+Logger       2026-12-05 10:06:27,860 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/KESHET/PriceFull7290785400000-008-202612050010.xml: size 13330452
+Logger       2026-12-05 10:06:27,860 INFO     [MainThread] logger.py:info Folder /home/runner/work/super/super/raw/KESHET: Num of Files= 2,Size= 13330452 MB
+KESHET PROMO_FULL_FILE files: 1
+Logger       2026-12-05 10:06:27,861 INFO     [MainThread] logger.py:info Initialized SalachDabach scraper withoutput: disk:/home/runner/work/super/super/raw/SALACH_DABACHstatus database: Nonefile output: <il_supermarket_scarper.utils.files.file_output.DiskFileOutput object at 0x73aa2308be30>
+Logger       2026-12-05 10:06:27,862 INFO     [MainThread] logger.py:info Open async connection to FTP server with url.retail.publishedprices.co.il , username: SalachD , password: 12345
+Logger       2026-12-05 10:06:31,824 DEBUG    [MainThread] logger.py:debug Start persisting file PriceFull7290526500006-001-015-20261205-001005.gz (in-memory)
+Logger       2026-12-05 10:06:31,824 INFO     [MainThread] logger.py:info Downloading file from FTP server to memory: url.retail.publishedprices.co.il , username: SalachD , password: 12345, file: PriceFull7290526500006-001-015-20261205-001005.gz
+Logger       2026-12-05 10:06:44,067 DEBUG    [MainThread] logger.py:debug File size is 980851 bytes.
+Logger       2026-12-05 10:06:44,117 DEBUG    [MainThread] logger.py:debug Saved  to /home/runner/work/super/super/raw/SALACH_DABACH/PriceFull7290526500006-001-015-20261205-001005.xml sha256=aebaaea4f281bd8f9f14f3e06503f82a3a824e4f6c629764aea3403ce3247c39
+Logger       2026-12-05 10:06:44,118 DEBUG    [MainThread] logger.py:debug Done persisting file PriceFull7290526500006-001-015-20261205-001005.gz
+SALACH_DABACH PRICE_FULL_FILE PriceFull7290526500006-001-015-20261205-001005.xml ok
+Logger       2026-12-05 10:06:44,119 INFO     [MainThread] logger.py:info Found the following files in /home/runner/work/super/super/raw/SALACH_DABACH
+Logger       2026-12-05 10:06:44,119 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/SALACH_DABACH/PriceFull7290526500006-001-015-20261205-001005.xml: size 14273931
+Logger       2026-12-05 10:06:44,119 INFO     [MainThread] logger.py:info Folder /home/runner/work/super/super/raw/SALACH_DABACH: Num of Files= 1,Size= 14273931 MB
+SALACH_DABACH PRICE_FULL_FILE files: 1
+Logger       2026-12-05 10:06:44,120 INFO     [MainThread] logger.py:info Initialized SalachDabach scraper withoutput: disk:/home/runner/work/super/super/raw/SALACH_DABACHstatus database: Nonefile output: <il_supermarket_scarper.utils.files.file_output.DiskFileOutput object at 0x73aa22dbf110>
+Logger       2026-12-05 10:06:44,121 INFO     [MainThread] logger.py:info Open async connection to FTP server with url.retail.publishedprices.co.il , username: SalachD , password: 12345
+Logger       2026-12-05 10:06:48,401 DEBUG    [MainThread] logger.py:debug Start persisting file PromoFull7290526500006-001-015-20261205-001135.gz (in-memory)
+Logger       2026-12-05 10:06:48,401 INFO     [MainThread] logger.py:info Downloading file from FTP server to memory: url.retail.publishedprices.co.il , username: SalachD , password: 12345, file: PromoFull7290526500006-001-015-20261205-001135.gz
+Logger       2026-12-05 10:06:56,708 DEBUG    [MainThread] logger.py:debug File size is 263732 bytes.
+Logger       2026-12-05 10:06:56,725 DEBUG    [MainThread] logger.py:debug Saved  to /home/runner/work/super/super/raw/SALACH_DABACH/PromoFull7290526500006-001-015-20261205-001135.xml sha256=db5b41370c6d8c35c95643d7435470132a7f591543ea051128d28dd040e0379c
+Logger       2026-12-05 10:06:56,726 DEBUG    [MainThread] logger.py:debug Done persisting file PromoFull7290526500006-001-015-20261205-001135.gz
+SALACH_DABACH PROMO_FULL_FILE PromoFull7290526500006-001-015-20261205-001135.xml ok
+Logger       2026-12-05 10:06:56,727 INFO     [MainThread] logger.py:info Found the following files in /home/runner/work/super/super/raw/SALACH_DABACH
+Logger       2026-12-05 10:06:56,727 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/SALACH_DABACH/PriceFull7290526500006-001-015-20261205-001005.xml: size 14273931
+Logger       2026-12-05 10:06:56,727 INFO     [MainThread] logger.py:info - file /home/runner/work/super/super/raw/SALACH_DABACH/PromoFull7290526500006-001-015-20261205-001135.xml: size 19886361
+Logger       2026-12-05 10:06:56,727 INFO     [MainThread] logger.py:info Folder /home/runner/work/super/super/raw/SALACH_DABACH: Num of Files= 2,Size= 19886361 MB
+SALACH_DABACH PROMO_FULL_FILE files: 1
