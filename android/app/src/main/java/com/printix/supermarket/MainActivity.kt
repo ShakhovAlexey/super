@@ -208,7 +208,8 @@ fun App() {
                 1 -> MyItemsScreen(c, items, withClub,
                     onToggleList = { id -> upd(id) { it.copy(inList = !it.inList, done = false) } },
                     onPaste = { text -> save(items + parsePastedList(text, nextId())) },
-                    onEdit = { editId = it })
+                    onEdit = { editId = it },
+                    onDeleteAll = { save(emptyList()); Toast.makeText(ctx, "Все товары удалены", Toast.LENGTH_SHORT).show() })
                 2 -> PromosScreen(c, items, withClub, onClub = { withClub = it; prefs.withClub = it }, onOpen = { openCode = it })
                 3 -> SearchScreen(c, query, onQuery = { query = it }, linkingTitle = items.firstOrNull { it.id == linkFor }?.title,
                     onScan = { startScan() }, onCancelLink = { linkFor = null },
@@ -447,15 +448,18 @@ fun ListRow(cat: Catalog, item: MyItem, withClub: Boolean, onToggleDone: (Long) 
 // ---------- Экран «Мои товары» (постоянный список) ----------
 
 @Composable
-fun MyItemsScreen(cat: Catalog, items: List<MyItem>, withClub: Boolean, onToggleList: (Long) -> Unit, onPaste: (String) -> Unit, onEdit: (Long) -> Unit) {
+fun MyItemsScreen(cat: Catalog, items: List<MyItem>, withClub: Boolean, onToggleList: (Long) -> Unit, onPaste: (String) -> Unit, onEdit: (Long) -> Unit,
+                  onDeleteAll: () -> Unit) {
     var paste by remember { mutableStateOf(false) }
+    var askDelete by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
     val regular = items.filter { it.regular && (filter.isBlank() || it.title.contains(filter, true)) }
         .sortedWith(compareBy<MyItem> { promosFor(cat, it, withClub).isEmpty() }.thenBy { it.title.lowercase() })
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Header("Мои товары", "что беру регулярно · ${items.count { it.regular }} шт.") {
-                TextButton(onClick = { paste = true }) { Icon(Icons.Filled.ContentPaste, null); Spacer(Modifier.width(4.dp)); Text("Вставить список") }
+                IconButton(onClick = { paste = true }) { Icon(Icons.Filled.ContentPaste, "Вставить список") }
+                if (items.isNotEmpty()) IconButton(onClick = { askDelete = true }) { Icon(Icons.Filled.DeleteSweep, "Удалить все") }
             }
         }
         item {
@@ -490,6 +494,13 @@ fun MyItemsScreen(cat: Catalog, items: List<MyItem>, withClub: Boolean, onToggle
                 color = Muted, modifier = Modifier.padding(16.dp))
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+    if (askDelete) {
+        AlertDialog(onDismissRequest = { askDelete = false },
+            title = { Text("Удалить все мои товары?") },
+            text = { Text("Удалятся все ${items.size} товаров и список покупок. Вернуть их будет нельзя. Чеки и цены из чеков останутся — из них можно добавить товары заново.") },
+            confirmButton = { TextButton(onClick = { onDeleteAll(); askDelete = false }) { Text("Удалить все", color = Sale) } },
+            dismissButton = { TextButton(onClick = { askDelete = false }) { Text("Отмена") } })
     }
     if (paste) {
         var text by remember { mutableStateOf("") }
@@ -646,7 +657,7 @@ fun ProductDialog(cat: Catalog, code: String, withClub: Boolean, linkingTitle: S
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Ground) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Row(Modifier.fillMaxWidth().background(Color.White).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().background(Color.White).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Закрыть") }
                     Column(Modifier.weight(1f)) {
                         Text(p.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
@@ -701,7 +712,7 @@ fun ProductDialog(cat: Catalog, code: String, withClub: Boolean, linkingTitle: S
                         }
                     }
                 }
-                Column(Modifier.padding(12.dp)) {
+                Column(Modifier.navigationBarsPadding().padding(12.dp)) {
                     if (linkingTitle != null) Button(onClick = { onLink(p) }, Modifier.fillMaxWidth()) { Text("Привязать к «$linkingTitle»") }
                     else Button(onClick = { onAddMine(p) }, Modifier.fillMaxWidth()) { Text("Добавить в список и мои товары") }
                     Text("Штрихкод: $code", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 8.dp))
@@ -837,7 +848,7 @@ fun ReceiptDialog(cat: Catalog, r: Receipt, isNew: Boolean, existingCodes: Set<S
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Ground) {
             Column {
-                Row(Modifier.fillMaxWidth().background(Color.White).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().background(Color.White).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Закрыть") }
                     Column(Modifier.weight(1f)) {
                         Text((if (r.store == "?") r.storeName else Stores.full[r.store] ?: r.storeName), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
@@ -878,7 +889,7 @@ fun ReceiptDialog(cat: Catalog, r: Receipt, isNew: Boolean, existingCodes: Set<S
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().background(Color.White).navigationBarsPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Выбрано: ${checked.size}", Modifier.weight(1f), color = Muted)
                     Button(onClick = { onSave(checked.sorted().map { r.lines[it] }) }) {
                         Text(if (isNew) "Сохранить чек и добавить" else "Добавить в мои товары")
@@ -899,7 +910,7 @@ fun WebReceiptDialog(url: String, onClose: () -> Unit, onText: (String) -> Unit)
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Color.White) {
             Column {
-                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Закрыть") }
                     Text(if (loaded) "Чек открыт" else "Открываю чек…", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = Ink)
                 }
@@ -925,8 +936,8 @@ fun WebReceiptDialog(url: String, onClose: () -> Unit, onText: (String) -> Unit)
                         }
                     },
                     enabled = loaded,
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                ) { Text("Прочитать этот чек") }
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp).height(56.dp),
+                ) { Text("Прочитать этот чек", fontSize = 17.sp) }
             }
         }
     }
