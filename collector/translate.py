@@ -15,7 +15,8 @@ import urllib.request
 API = "https://api.anthropic.com/v1/messages"
 MODEL = os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5")
 LIMIT = int(os.environ.get("TRANSLATE_LIMIT", "4000"))
-BATCH = 120
+BATCH = 50
+WORKERS = 6
 
 PROMPT = (
     "Переведи названия товаров израильского супермаркета с иврита на русский. "
@@ -28,7 +29,7 @@ PROMPT = (
 def ask(names, key):
     body = json.dumps({
         "model": MODEL,
-        "max_tokens": 8000,
+        "max_tokens": 12000,
         "messages": [{"role": "user", "content": PROMPT + json.dumps(names, ensure_ascii=False)}],
     }).encode()
     req = urllib.request.Request(API, data=body, headers={
@@ -70,34 +71,41 @@ def main(out="out"):
                 todo.append(p["d"])
         done = 0
         started = time.time()
-        for i in range(0, len(todo), BATCH):
-            if not todo:
-                break
-            if time.time() - started > 20 * 60:
-                print("перевод: лимит времени 20 минут, остальное — в следующий раз")
-                break
-            chunk = todo[i:i + BATCH]
+        stop = {"key": False}
+
+        def run(chunk, depth=0):
+            """Перевести пачку; если ответ обрезан — поделить пополам."""
+            if stop["key"] or time.time() - started > 20 * 60:
+                return {}
             for attempt in range(3):
                 try:
-                    for he, r in zip(chunk, ask(chunk, key)):
-                        if isinstance(r, str) and r.strip():
-                            ru[he] = r.strip()
-                    done += len(chunk)
-                    break
+                    return dict(zip(chunk, ask(chunk, key)))
                 except urllib.error.HTTPError as e:
-                    if e.code in (401, 403):
-                        print(f"ПЕРЕВОД ОСТАНОВЛЕН: ключ ANTHROPIC_API_KEY не принят (HTTP {e.code}). Проверь ключ в Settings → Secrets.")
-                        todo = []
-                        break
-                    if e.code == 404 or e.code == 400:
-                        print("перевод: ошибка запроса", e.code, e.read()[:300])
-                        todo = []
-                        break
-                    print("перевод: ошибка", e.code, file=sys.stderr)
-                    time.sleep(10 * (attempt + 1))
-                except Exception as e:  # сеть/лимиты — подождать и повторить
+                    if e.code in (400, 401, 403, 404):
+                        print(f"ПЕРЕВОД ОСТАНОВЛЕН: запрос не принят (HTTP {e.code}) {e.read()[:200]!r}")
+                        stop["key"] = True
+                        return {}
+                    time.sleep(10 * (attempt + 1))  # лимиты/перегрузка
+                except (ValueError, json.JSONDecodeError):
+                    if len(chunk) > 5 and depth < 4:
+                        half = len(chunk) // 2
+                        return {**run(chunk[:half], depth + 1), **run(chunk[half:], depth + 1)}
+                    return {}
+                except Exception as e:
                     print("перевод: ошибка", repr(e)[:200], file=sys.stderr)
                     time.sleep(10 * (attempt + 1))
+            return {}
+
+        from concurrent.futures import ThreadPoolExecutor
+        chunks = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]
+        with ThreadPoolExecutor(WORKERS) as pool:
+            for res in pool.map(run, chunks):
+                for he, r in res.items():
+                    if isinstance(r, str) and r.strip():
+                        ru[he] = r.strip()
+                        done += 1
+        if time.time() - started > 20 * 60:
+            print("перевод: лимит времени 20 минут, остальное — в следующий раз")
         print(f"переведено новых: {done}, всего в словаре: {len(ru)}")
     else:
         print("ANTHROPIC_API_KEY не задан — перевод пропущен")
