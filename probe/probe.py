@@ -11,8 +11,11 @@ async def run(name):
     scraper = ScraperFactory[name].value(file_output=DiskFileOutput(storage_path=f"dumps/{name}"))
     for ftype, limit in [(FileTypesFilters.STORE_FILE.name, 1), (FileTypesFilters.PROMO_FULL_FILE.name, 3)]:
         try:
-            res = await scraper.scrape(files_types=[ftype], limit=limit)
-            print(name, ftype, "->", res)
+            n = 0
+            async for res in scraper.scrape(files_types=[ftype], limit=limit):
+                n += 1
+                print(name, ftype, "->", str(res)[:300])
+            print(name, ftype, "TOTAL", n)
         except Exception as e:
             print(name, ftype, "ERROR", repr(e))
             traceback.print_exc()
