@@ -106,7 +106,23 @@ fun App() {
     var linkFor by remember { mutableStateOf<Long?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
 
+    var classifying by remember { mutableStateOf(false) }
     fun save(new: List<MyItem>) { prefs.items = new; items = new }
+    fun classify(all: Boolean = false) = scope.launch {
+        val key = ReceiptStore(ctx).apiKey
+        if (key.isBlank() || classifying) return@launch
+        val todo = items.filter { all || it.cat == null }
+        if (todo.isEmpty()) return@launch
+        classifying = true
+        try {
+            val c = baseCat
+            val got = Categories.classify(key, todo.associate { it.id to (it.title + (it.codes.firstNotNullOfOrNull { cd -> c?.products?.get(cd)?.he }?.let { h -> " ($h)" } ?: "")) })
+            save(items.map { got[it.id]?.let { k -> it.copy(cat = k) } ?: it })
+        } catch (e: Exception) {
+            Toast.makeText(ctx, "Не удалось разложить по категориям: ${e.message}", Toast.LENGTH_LONG).show()
+        } finally { classifying = false }
+    }
+    LaunchedEffect(items.count { it.cat == null }) { if (items.any { it.cat == null }) classify() }
     fun upd(id: Long, f: (MyItem) -> MyItem) = save(items.map { if (it.id == id) f(it) else it })
     fun nextId() = (items.maxOfOrNull { it.id } ?: 0L) + 1
     fun refresh() = scope.launch {
@@ -245,7 +261,8 @@ fun App() {
                     onToggleList = { id -> upd(id) { it.copy(inList = !it.inList, done = false) } },
                     onPaste = { text -> save(items + parsePastedList(text, nextId())) },
                     onEdit = { editId = it },
-                    onDeleteAll = { save(emptyList()); Toast.makeText(ctx, "Все товары удалены", Toast.LENGTH_SHORT).show() })
+                    onDeleteAll = { save(emptyList()); Toast.makeText(ctx, "Все товары удалены", Toast.LENGTH_SHORT).show() },
+                    classifying = classifying, onReclassify = { classify(all = true) })
                 2 -> PromosScreen(c, items, withClub, onClub = { withClub = it; prefs.withClub = it }, onOpen = { openCode = it })
                 3 -> SearchScreen(c, query, onQuery = { query = it }, linkingTitle = items.firstOrNull { it.id == linkFor }?.title,
                     onScan = { startScan() }, onCancelLink = { linkFor = null },
@@ -485,7 +502,8 @@ fun ListRow(cat: Catalog, item: MyItem, withClub: Boolean, onToggleDone: (Long) 
 
 @Composable
 fun MyItemsScreen(cat: Catalog, items: List<MyItem>, withClub: Boolean, onToggleList: (Long) -> Unit, onPaste: (String) -> Unit, onEdit: (Long) -> Unit,
-                  onDeleteAll: () -> Unit) {
+                  onDeleteAll: () -> Unit, classifying: Boolean, onReclassify: () -> Unit) {
+    var collapsed by rememberSaveable { mutableStateOf(listOf<String>()) }
     var paste by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
@@ -494,17 +512,34 @@ fun MyItemsScreen(cat: Catalog, items: List<MyItem>, withClub: Boolean, onToggle
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Header("Мои товары", "что беру регулярно · ${items.count { it.regular }} шт.") {
+                if (classifying) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else IconButton(onClick = onReclassify) { Icon(Icons.Filled.Category, "Разложить по категориям заново") }
                 IconButton(onClick = { paste = true }) { Icon(Icons.Filled.ContentPaste, "Вставить список") }
                 if (items.isNotEmpty()) IconButton(onClick = { askDelete = true }) { Icon(Icons.Filled.DeleteSweep, "Удалить все") }
             }
         }
         item {
-            Text("Отметь галочкой, что нужно купить, — товар попадёт в «Список». Сверху — то, на что сейчас есть акция.",
+            Text("Отметь галочкой, что нужно купить, — товар попадёт в «Список». Нажми на категорию, чтобы свернуть её. Категорию товара можно поменять в его карточке.",
                 fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 placeholder = { Text("Найти в моих товарах") }, singleLine = true)
         }
-        items(regular, key = { it.id }) { item ->
+        val groups = regular.groupBy { it.cat ?: Categories.NONE }
+        val order = Categories.all + Categories.NONE
+        order.filter { it in groups }.forEach { g ->
+            val list = groups[g]!!
+            val open = filter.isNotBlank() || g !in collapsed
+            item(key = "h:$g") {
+                Row(Modifier.fillMaxWidth().clickable { collapsed = if (g in collapsed) collapsed - g else collapsed + g }
+                    .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text((Categories.icon[g] ?: "•") + "  " + g, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 15.sp)
+                    val promoN = list.count { promosFor(cat, it, withClub).isNotEmpty() }
+                    if (promoN > 0) { Badge("акций $promoN", Sale); Spacer(Modifier.width(6.dp)) }
+                    Text("${list.size}", color = Muted, fontSize = 13.sp)
+                    Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Muted)
+                }
+            }
+            if (open) items(list, key = { it.id }) { item ->
             val promos = remember(cat, item, withClub) { promosFor(cat, item, withClub) }
             val best = remember(cat, item, withClub) { offers(cat, item, withClub).values.minByOrNull { it.best } }
             CardBox(onClick = { onEdit(item.id) }) {
@@ -524,6 +559,7 @@ fun MyItemsScreen(cat: Catalog, items: List<MyItem>, withClub: Boolean, onToggle
                     if (item.target != null) { Spacer(Modifier.width(4.dp)); Badge("≤${fmt(item.target)}", Good) }
                 }
             }
+        }
         }
         if (regular.isEmpty()) item {
             Text("Пока пусто. Нажми «Вставить список» и вставь свой список из заметок — строки с [ ] попадут в «Список», с [X] — только в «Мои товары».",
@@ -768,12 +804,20 @@ fun ItemDialog(cat: Catalog, item: MyItem, withClub: Boolean, onClose: () -> Uni
     var onlyPromo by remember(item.id) { mutableStateOf(item.onlyPromo) }
     var regular by remember(item.id) { mutableStateOf(item.regular) }
     var codes by remember(item.id) { mutableStateOf(item.codes) }
+    var category by remember(item.id) { mutableStateOf(item.cat) }
     fun result() = item.copy(title = title.trim().ifBlank { item.title }, target = target.replace(',', '.').toDoubleOrNull(),
-        onlyPromo = onlyPromo, regular = regular, codes = codes)
+        onlyPromo = onlyPromo, regular = regular, codes = codes, cat = category)
     Dialog(onDismissRequest = { onSave(result()); onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth(0.94f), shape = RoundedCornerShape(18.dp), color = Color.White) {
             Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
                 OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Название") }, singleLine = true)
+                Text("Категория", fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.padding(top = 12.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Categories.all.forEach { c ->
+                        FilterChip(selected = category == c, onClick = { category = c },
+                            label = { Text((Categories.icon[c] ?: "") + " " + c, fontSize = 12.sp) })
+                    }
+                }
                 Text("Товар в магазинах", fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.padding(top = 12.dp))
                 if (codes.isEmpty()) Text("Не привязан. Без привязки нельзя сравнить цены и прислать акцию.", fontSize = 12.sp, color = Muted)
                 codes.forEach { c ->

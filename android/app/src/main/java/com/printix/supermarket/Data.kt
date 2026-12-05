@@ -269,11 +269,12 @@ data class MyItem(
     val target: Double? = null,              // сообщить, если цена ≤
     val notified: List<String> = emptyList(),// о чём уже сообщали
     val lastBest: Double? = null,            // лучшая цена при прошлой проверке
+    val cat: String? = null,                 // категория
 ) {
     fun toJson() = JSONObject().apply {
         put("id", id); put("title", title); put("codes", JSONArray(codes)); put("inList", inList); put("done", done)
         put("regular", regular); put("onlyPromo", onlyPromo); target?.let { put("target", it) }
-        put("notified", JSONArray(notified.takeLast(60))); lastBest?.let { put("lastBest", it) }
+        put("notified", JSONArray(notified.takeLast(60))); lastBest?.let { put("lastBest", it) }; cat?.let { put("cat", it) }
     }
 
     companion object {
@@ -282,6 +283,7 @@ data class MyItem(
             inList = o.optBoolean("inList"), done = o.optBoolean("done"), regular = o.optBoolean("regular", true),
             onlyPromo = o.optBoolean("onlyPromo"), target = o.optDouble("target").takeIf { !it.isNaN() },
             notified = o.optJSONArray("notified").toStringList(), lastBest = o.optDouble("lastBest").takeIf { !it.isNaN() },
+            cat = o.optString("cat").ifBlank { null },
         )
     }
 }
