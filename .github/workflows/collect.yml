@@ -1,0 +1,50 @@
+name: Сбор цен и акций
+
+on:
+  schedule:
+    - cron: "23 3,9,15,21 * * *"   # 4 раза в сутки (UTC): 05:23, 11:23, 17:23, 23:23 по Израилю
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["collector/**", ".github/workflows/collect.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install il-supermarket-scraper
+      - name: Скачать файлы сетей
+        run: python collector/fetch.py
+      - name: Прошлое состояние
+        run: |
+          mkdir -p prev
+          gh release download data-latest -D prev -p history.json -p ru.json -p merkaza.json --clobber || echo "первый запуск"
+          ls -la prev
+      - name: Разбор
+        run: python collector/build.py raw prev out
+      - name: Перевод на русский
+        working-directory: collector
+        run: python translate.py ../out
+      - name: Merkaza (Telegram)
+        working-directory: collector
+        run: python merkaza.py ../prev ../out
+      - name: Выложить данные
+        run: |
+          gh release view data-latest >/dev/null 2>&1 || gh release create data-latest --title "Данные (обновляются автоматически)" --notes "Цены и акции для приложения. Не трогать." --prerelease
+          gh release upload data-latest out/* --clobber
+          cat out/meta.json
