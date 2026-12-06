@@ -212,6 +212,8 @@ fun App() {
         if (uris.isNotEmpty()) photos = photos + uris
     }
 
+    BackHandler(enabled = tab == 5 && openCode == null && editId == null) { tab = if (linkFor != null) 2 else 0 }
+
     val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
         val code = r.contents?.trim()?.trimStart('0') ?: return@rememberLauncherForActivityResult
         if (cat?.products?.containsKey(code) == true) openCode = code
@@ -234,10 +236,10 @@ fun App() {
         bottomBar = {
             NavigationBar(containerColor = Color.White) {
                 listOf(
-                    Triple("Список", Icons.Filled.ShoppingCart, 0),
-                    Triple("Мои товары", Icons.Filled.Checklist, 1),
-                    Triple("Акции", Icons.Filled.LocalOffer, 2),
-                    Triple("Поиск", Icons.Filled.Search, 3),
+                    Triple("Сегодня", Icons.Filled.Today, 0),
+                    Triple("Список", Icons.Filled.ShoppingCart, 1),
+                    Triple("Мои товары", Icons.Filled.Checklist, 2),
+                    Triple("Акции", Icons.Filled.LocalOffer, 3),
                     Triple("Чеки", Icons.Filled.Receipt, 4),
                 ).forEach { (label, icon, i) ->
                     NavigationBarItem(selected = tab == i, onClick = { tab = i },
@@ -254,19 +256,23 @@ fun App() {
                     else { Text("Нет данных", color = Muted); TextButton(onClick = { refresh() }) { Text("Обновить") } }
                 }
             } else when (tab) {
-                0 -> ListScreen(c, items, withClub, loading, onRefresh = { refresh() },
+                0 -> TodayScreen(c, items, receipts, withClub, loading, onRefresh = { refresh() }, onSearch = { tab = 5 },
+                    onAddToList = { ids -> save(items.map { if (it.id in ids) it.copy(inList = true, done = false) else it })
+                        Toast.makeText(ctx, "Добавлено в список: ${ids.size}", Toast.LENGTH_SHORT).show() },
+                    onGoList = { tab = 1 }, onGoReceipts = { tab = 4 }, onGoPromos = { tab = 3 }, onOpen = { openCode = it })
+                1 -> ListScreen(c, items, withClub, loading, onRefresh = { refresh() },
                     onAdd = { t -> save(items + MyItem(nextId(), t, inList = true)) },
                     onToggleDone = { id -> upd(id) { it.copy(done = !it.done) } },
                     onClearDone = { save(items.map { if (it.done) it.copy(done = false, inList = false) else it }) },
-                    onEdit = { editId = it })
-                1 -> MyItemsScreen(c, items, withClub,
+                    onEdit = { editId = it }, onSearch = { tab = 5 })
+                2 -> MyItemsScreen(c, items, withClub,
                     onToggleList = { id -> upd(id) { it.copy(inList = !it.inList, done = false) } },
                     onPaste = { text -> save(items + parsePastedList(text, nextId())) },
                     onEdit = { editId = it },
                     onDeleteAll = { save(emptyList()); Toast.makeText(ctx, "Все товары удалены", Toast.LENGTH_SHORT).show() },
                     classifying = classifying, onReclassify = { classify(all = true) })
-                2 -> PromosScreen(c, items, withClub, onClub = { withClub = it; prefs.withClub = it }, onOpen = { openCode = it })
-                3 -> SearchScreen(c, query, onQuery = { query = it }, linkingTitle = items.firstOrNull { it.id == linkFor }?.title,
+                3 -> PromosScreen(c, items, withClub, onClub = { withClub = it; prefs.withClub = it }, onOpen = { openCode = it })
+                5 -> SearchScreen(c, query, onQuery = { query = it }, linkingTitle = items.firstOrNull { it.id == linkFor }?.title,
                     onScan = { startScan() }, onCancelLink = { linkFor = null },
                     onPick = { code ->
                         val lf = linkFor
@@ -369,7 +375,7 @@ fun App() {
         val c = cat ?: return@let
         ItemDialog(c, item, withClub, onClose = { editId = null }, onSave = { upd(id) { _ -> it } },
             onDelete = { save(items.filter { it.id != id }); editId = null },
-            onFind = { linkFor = id; query = item.title; tab = 3; editId = null },
+            onFind = { linkFor = id; query = item.title; tab = 5; editId = null },
             onOpen = { openCode = it })
     }
 }
@@ -410,6 +416,7 @@ fun builtRu(b: String) = if (b.length >= 16) "обновлено ${b.substring(8
 fun ListScreen(
     cat: Catalog, items: List<MyItem>, withClub: Boolean, loading: Boolean, onRefresh: () -> Unit,
     onAdd: (String) -> Unit, onToggleDone: (Long) -> Unit, onClearDone: () -> Unit, onEdit: (Long) -> Unit,
+    onSearch: () -> Unit = {},
 ) {
     val active = items.filter { it.inList && !it.done }
     val done = items.filter { it.inList && it.done }
@@ -418,6 +425,7 @@ fun ListScreen(
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Header("Список покупок", builtRu(cat.built)) {
+                IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, "Поиск") }
                 if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 else IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, "Обновить") }
             }
@@ -1069,4 +1077,122 @@ object Share {
         MainActivity.sharedUrl.value = all.ifBlank { "(пусто: ${i.action}, ${i.type})" }
     }
 
+}
+
+
+// ---------- Экран «Сегодня» ----------
+
+@Composable
+fun TodayScreen(
+    cat: Catalog, items: List<MyItem>, receipts: List<Receipt>, withClub: Boolean, loading: Boolean,
+    onRefresh: () -> Unit, onSearch: () -> Unit, onAddToList: (Set<Long>) -> Unit,
+    onGoList: () -> Unit, onGoReceipts: () -> Unit, onGoPromos: () -> Unit, onOpen: (String) -> Unit,
+) {
+    val due = remember(items, receipts) { dueItems(items, receipts).filter { !(it.item.inList && !it.item.done) } }
+    val active = items.filter { it.inList && !it.done }
+    val b = remember(cat, items, withClub) { basket(cat, items, withClub) }
+    val promoMine = remember(cat, items, withClub) {
+        items.filter { it.regular || it.inList }.mapNotNull { i ->
+            val best = offers(cat, i, withClub).values.filter { it.promo != null }.minByOrNull { it.best }
+            best?.let { i to it }
+        }.sortedByDescending { (_, o) -> (o.regular - o.best) / o.regular }
+    }
+    val days = remember(receipts) { receiptDays(receipts) }
+    val today = java.time.LocalDate.now()
+    val dayName = listOf("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")[today.dayOfWeek.value - 1]
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Header("Сегодня", "$dayName, ${today.dayOfMonth}.${"%02d".format(today.monthValue)} · ${builtRu(cat.built)}") {
+                IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, "Поиск") }
+                if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                else IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, "Обновить") }
+            }
+        }
+
+        // 1. Куда ехать
+        item {
+            CardBox(onClick = onGoList) {
+                Text("🛒 Куда ехать", fontWeight = FontWeight.Bold, color = Ink, fontSize = 17.sp)
+                if (active.isEmpty()) {
+                    Text("Список пуст. Добавь, что нужно, — ниже есть «Пора купить», или отметь в «Моих товарах».",
+                        fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                } else {
+                    val maxN = b.perStore.values.maxOfOrNull { it.second } ?: 0
+                    val full = b.perStore.filter { it.value.second == maxN && maxN > 0 }
+                    val best = full.minByOrNull { it.value.first }
+                    val worst = full.maxByOrNull { it.value.first }
+                    if (best == null) {
+                        Text("Товары в списке ещё не привязаны к магазинам — открой «Список» и нажми на товар → «Найти товар».",
+                            fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                    } else {
+                        Text(Stores.full[best.key] ?: Stores.name(best.key), fontWeight = FontWeight.Bold, color = Good, fontSize = 20.sp,
+                            modifier = Modifier.padding(top = 4.dp))
+                        val save = (worst?.value?.first ?: 0.0) - best.value.first
+                        Text("Список (${best.value.second} из ${active.size}) ≈ ${fmt(Math.round(best.value.first * 10) / 10.0)} ₪" +
+                            (if (save >= 1 && worst != null) " · дешевле, чем в ${Stores.name(worst.key)}, на ${fmt(Math.round(save * 10) / 10.0)} ₪" else ""),
+                            fontSize = 14.sp, color = Ink)
+                        if (b.splitStores.size > 1 && b.splitTotal < best.value.first - 5)
+                            Text("Если заехать в два-три магазина: ≈ ${fmt(Math.round(b.splitTotal * 10) / 10.0)} ₪", fontSize = 13.sp, color = Muted)
+                        if (b.unlinked > 0) Text("Без привязки: ${b.unlinked} — их цену я не знаю", fontSize = 12.sp, color = Muted)
+                    }
+                }
+            }
+        }
+
+        // 2. Пора купить
+        item {
+            CardBox {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("⏰ Пора купить", Modifier.weight(1f), fontWeight = FontWeight.Bold, color = Ink, fontSize = 17.sp)
+                    if (due.size > 1) TextButton(onClick = { onAddToList(due.map { it.item.id }.toSet()) }) { Text("Добавить всё") }
+                }
+                when {
+                    days < 2 -> {
+                        Text("Пока мало чеков (${days}). Скинь чеки за 2–3 недели — я пойму, как часто ты что покупаешь, и буду подсказывать сам.",
+                            fontSize = 13.sp, color = Muted)
+                        TextButton(onClick = onGoReceipts) { Text("Как добавить чек") }
+                    }
+                    due.isEmpty() -> Text("Сейчас ничего не заканчивается 👍", fontSize = 13.sp, color = Muted)
+                    else -> due.take(12).forEach { d ->
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(d.item.title, color = Ink, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("обычно раз в ${d.everyDays} дн. · последний раз ${d.daysSince} дн. назад", fontSize = 12.sp, color = Muted)
+                            }
+                            IconButton(onClick = { onAddToList(setOf(d.item.id)) }) { Icon(Icons.Filled.AddCircle, "В список", tint = Good) }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Акции на мои товары
+        item {
+            CardBox {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("🔥 Акции на твои товары", Modifier.weight(1f), fontWeight = FontWeight.Bold, color = Ink, fontSize = 17.sp)
+                    if (promoMine.isNotEmpty()) TextButton(onClick = onGoPromos) { Text("Все") }
+                }
+                if (promoMine.isEmpty()) Text(if (items.isEmpty()) "Сначала добавь свои товары — из чеков или «Моих товаров»."
+                    else "Сейчас нет акций на твои товары. Как только появятся — пришлю уведомление.", fontSize = 13.sp, color = Muted)
+                promoMine.take(10).forEach { (i, o) ->
+                    Row(Modifier.fillMaxWidth().clickable { onOpen(o.code) }.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(i.title, color = Ink, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${Stores.name(o.store)} · ${o.promo?.text ?: ""} ${o.promo?.untilRu ?: ""}", fontSize = 12.sp, color = Sale,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("${fmt(Math.round(o.best * 100) / 100.0)} ₪", fontWeight = FontWeight.Bold, color = Ink)
+                            Text("${fmt(o.regular)} ₪", fontSize = 11.sp, color = Muted, textDecoration = TextDecoration.LineThrough)
+                        }
+                        if (i.inList && !i.done) Spacer(Modifier.width(48.dp))
+                        else IconButton(onClick = { onAddToList(setOf(i.id)) }) { Icon(Icons.Filled.AddCircle, "В список", tint = Good) }
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
 }

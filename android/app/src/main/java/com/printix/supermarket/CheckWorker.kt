@@ -86,6 +86,17 @@ object Alerts {
             .forEach { lines += "Merkaza: ${it.ru} — ${it.price}" }
         cat.merkaza.maxOfOrNull { it.post }?.let { if (it > prefs.seenMerkaza) prefs.seenMerkaza = it }
 
+        // 5. Пора купить — не чаще раза в день
+        val sp = ctx.getSharedPreferences("super", Context.MODE_PRIVATE)
+        val today = java.time.LocalDate.now().toString()
+        if (sp.getString("dueDay", "") != today) {
+            val due = dueItems(prefs.items, ReceiptStore(ctx).receipts).filter { !(it.item.inList && !it.item.done) }
+            if (due.isNotEmpty()) {
+                lines += "Пора купить: " + due.take(6).joinToString { it.item.title } + (if (due.size > 6) " и ещё ${due.size - 6}" else "")
+                sp.edit().putString("dueDay", today).apply()
+            }
+        }
+
         if (lines.isNotEmpty()) notify(ctx, lines)
     }
 

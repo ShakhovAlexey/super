@@ -217,3 +217,31 @@ class ReceiptStore(ctx: Context) {
         return out
     }
 }
+
+// ---------- «Пора купить»: как часто я покупаю каждый товар ----------
+
+data class Due(val item: MyItem, val lastDate: String, val everyDays: Int, val daysSince: Int, val times: Int)
+
+/**
+ * Для каждого моего товара ищем по чекам даты покупок. Если покупок на разные дни хотя бы 2,
+ * средний промежуток = (последняя − первая) / (число покупок − 1). Товар «пора купить»,
+ * если с последней покупки прошло не меньше 85% этого промежутка.
+ */
+fun dueItems(items: List<MyItem>, receipts: List<Receipt>, today: java.time.LocalDate = java.time.LocalDate.now()): List<Due> {
+    val datesByCode = HashMap<String, MutableSet<java.time.LocalDate>>()
+    receipts.forEach { r ->
+        val d = runCatching { java.time.LocalDate.parse(r.date) }.getOrNull() ?: return@forEach
+        r.lines.forEach { l -> (l.matched ?: l.code)?.let { datesByCode.getOrPut(it) { mutableSetOf() }.add(d) } }
+    }
+    return items.mapNotNull { item ->
+        val dates = item.codes.flatMap { datesByCode[it].orEmpty() }.toSortedSet()
+        if (dates.size < 2) return@mapNotNull null
+        val span = java.time.temporal.ChronoUnit.DAYS.between(dates.first(), dates.last()).toInt()
+        val every = maxOf(2, span / (dates.size - 1))
+        val since = java.time.temporal.ChronoUnit.DAYS.between(dates.last(), today).toInt()
+        if (since >= every * 0.85) Due(item, dates.last().toString(), every, since, dates.size) else null
+    }.sortedByDescending { it.daysSince.toDouble() / it.everyDays }
+}
+
+/** Сколько раз товар был в чеках — чтобы понимать, хватает ли истории */
+fun receiptDays(receipts: List<Receipt>) = receipts.map { it.date }.distinct().size
