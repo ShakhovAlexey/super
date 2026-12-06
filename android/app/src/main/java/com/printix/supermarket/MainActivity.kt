@@ -1255,33 +1255,39 @@ fun TodayScreen(
             }
         }
 
-        // 1. Куда ехать
+        // 1. Куда ехать — честное сравнение по товарам, известным в нескольких магазинах
         item {
+            val cmp = remember(cat, items, withClub) { compareStores(cat, items, withClub) }
             CardBox(onClick = onGoList) {
-                Text("🛒 Куда ехать", fontWeight = FontWeight.Bold, color = Ink, fontSize = 17.sp)
-                if (active.isEmpty()) {
-                    Text("Список пуст. Добавь, что нужно, — ниже есть «Пора купить», или отметь в «Моих товарах».",
+                Text("🛒 Где дешевле мой список", fontWeight = FontWeight.Bold, color = Ink, fontSize = 17.sp)
+                when {
+                    active.isEmpty() -> Text("Список пуст. Добавь, что нужно, — ниже есть «Пора купить», или отметь в «Моих товарах».",
                         fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
-                } else {
-                    val maxN = b.perStore.values.maxOfOrNull { it.second } ?: 0
-                    val full = b.perStore.filter { it.value.second == maxN && maxN > 0 }
-                    val best = full.minByOrNull { it.value.first }
-                    val worst = full.maxByOrNull { it.value.first }
-                    if (best == null) {
-                        Text("Товары в списке ещё не привязаны к магазинам — открой «Список» и нажми на товар → «Найти товар».",
-                            fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
-                    } else {
-                        Text(Stores.full[best.key] ?: Stores.name(best.key), fontWeight = FontWeight.Bold, color = Good, fontSize = 20.sp,
-                            modifier = Modifier.padding(top = 4.dp))
-                        val save = (worst?.value?.first ?: 0.0) - best.value.first
-                        Text("Список (${best.value.second} из ${active.size}) ≈ ${fmt(Math.round(best.value.first * 10) / 10.0)} ₪" +
-                            (if (save >= 1 && worst != null) " · дешевле, чем в ${Stores.name(worst.key)}, на ${fmt(Math.round(save * 10) / 10.0)} ₪" else ""),
-                            fontSize = 14.sp, color = Ink)
-                        if (b.splitStores.size > 1 && b.splitTotal < best.value.first - 5)
-                            Text("Если заехать в два-три магазина: ≈ ${fmt(Math.round(b.splitTotal * 10) / 10.0)} ₪", fontSize = 13.sp, color = Muted)
-                        if (b.unlinked > 0) Text("Без привязки: ${b.unlinked} — их цену я не знаю", fontSize = 12.sp, color = Muted)
+                    cmp.common == 0 -> Text("Пока не с чем сравнить: цены товаров из списка я знаю только в одном магазине. " +
+                        "Привяжи товары к магазинам (нажми на товар → «Найти товар») — тогда сравню.",
+                        fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                    else -> {
+                        Text("Сравниваю ${cmp.common} из ${active.size} товаров — тех, что есть в нескольких магазинах:",
+                            fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+                        cmp.perStore.entries.sortedBy { if (it.value.second == cmp.common) it.value.first else Double.MAX_VALUE }.forEach { (s, v) ->
+                            val isBest = s == cmp.best
+                            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text((if (isBest) "✓ " else "") + (Stores.full[s] ?: Stores.name(s)), Modifier.weight(1f),
+                                    color = if (isBest) Good else Ink, fontWeight = if (isBest) FontWeight.Bold else FontWeight.Normal)
+                                Text("${fmt(Math.round(v.first * 10) / 10.0)} ₪" + (if (v.second < cmp.common) " (есть ${v.second} из ${cmp.common})" else ""),
+                                    color = if (isBest) Good else Ink, fontWeight = if (isBest) FontWeight.Bold else FontWeight.Normal, fontSize = 14.sp)
+                            }
+                        }
+                        if (cmp.best != null && cmp.bestSave >= 1 && cmp.worst != null)
+                            Text("${Stores.name(cmp.best)} дешевле, чем ${Stores.name(cmp.worst)}, на ${fmt(Math.round(cmp.bestSave * 10) / 10.0)} ₪",
+                                fontSize = 13.sp, color = Good, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
+                if (active.isNotEmpty() && cmp.onlyIn.isNotEmpty())
+                    Text("Есть только в одном магазине: " + cmp.onlyIn.entries.joinToString { "${Stores.name(it.key)} ${it.value}" },
+                        fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 6.dp))
+                if (active.isNotEmpty() && cmp.unknown > 0)
+                    Text("Цену не знаю (не привязаны): ${cmp.unknown}", fontSize = 12.sp, color = Muted)
             }
         }
 

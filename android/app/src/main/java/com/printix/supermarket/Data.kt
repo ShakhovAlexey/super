@@ -394,3 +394,45 @@ fun mergeDuplicates(list: List<MyItem>): List<MyItem> {
     }
     return byKey.values.toList()
 }
+
+
+/** Честное сравнение магазинов: только по товарам, цена которых известна хотя бы в двух магазинах */
+data class StoreCompare(
+    val common: Int,                                  // сколько товаров сравниваем
+    val perStore: Map<String, Pair<Double, Int>>,     // магазин -> (сумма, сколько из common есть)
+    val best: String?,                                // где дешевле
+    val bestSave: Double,                             // насколько дешевле самого дорогого (по общим товарам)
+    val worst: String?,
+    val onlyIn: Map<String, Int>,                     // товары, которые есть только в одном магазине
+    val unknown: Int,                                 // без привязки / нет нигде
+)
+
+fun compareStores(cat: Catalog, list: List<MyItem>, withClub: Boolean): StoreCompare {
+    val active = list.filter { it.inList && !it.done }
+    val offersBy = active.associateWith { offers(cat, it, withClub) }
+    val common = offersBy.filter { it.value.size >= 2 }
+    val onlyIn = offersBy.values.filter { it.size == 1 }.groupingBy { it.keys.first() }.eachCount()
+    val unknown = offersBy.values.count { it.isEmpty() }
+    val stores = common.values.flatMap { it.keys }.toSet()
+    val per = stores.associateWith { s ->
+        val got = common.values.mapNotNull { it[s] }
+        got.sumOf { it.best } to got.size
+    }
+    // лучший: среди магазинов, где есть все общие товары, — самый дешёвый;
+    // если таких нет — по средней «переплате» относительно самой низкой цены каждого товара
+    val n = common.size
+    val full = per.filter { it.value.second == n && n > 0 }
+    val best: String?; val worst: String?; val save: Double
+    if (full.size >= 2) {
+        best = full.minBy { it.value.first }.key; worst = full.maxBy { it.value.first }.key
+        save = full[worst]!!.first - full[best]!!.first
+    } else {
+        val ratio = stores.associateWith { s ->
+            val r = common.values.mapNotNull { o -> o[s]?.let { it.best / o.values.minOf { x -> x.best } } }
+            if (r.size * 2 >= n) r.average() else Double.MAX_VALUE
+        }.filterValues { it < Double.MAX_VALUE }
+        best = ratio.minByOrNull { it.value }?.key; worst = ratio.maxByOrNull { it.value }?.key
+        save = 0.0
+    }
+    return StoreCompare(n, per, best, save, worst, onlyIn, unknown)
+}

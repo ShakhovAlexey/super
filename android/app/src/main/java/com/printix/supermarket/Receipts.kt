@@ -239,7 +239,8 @@ fun dueItems(items: List<MyItem>, receipts: List<Receipt>, today: java.time.Loca
         val span = java.time.temporal.ChronoUnit.DAYS.between(dates.first(), dates.last()).toInt()
         val every = maxOf(2, span / (dates.size - 1))
         val since = java.time.temporal.ChronoUnit.DAYS.between(dates.last(), today).toInt()
-        if (since >= every * 0.85) Due(item, dates.last().toString(), every, since, dates.size) else null
+        // пора — если прошло ≥85% обычного промежутка; но если прошло больше 3 промежутков, товар уже не регулярный
+        if (since >= every * 0.85 && since <= every * 3) Due(item, dates.last().toString(), every, since, dates.size) else null
     }.sortedByDescending { it.daysSince.toDouble() / it.everyDays }
 }
 
