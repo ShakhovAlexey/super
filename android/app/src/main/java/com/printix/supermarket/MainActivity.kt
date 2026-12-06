@@ -39,7 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -1358,7 +1358,7 @@ fun AutoReceiptRunner(url: String?, done: Int, total: Int, added: Int, onText: (
                         web = this
                     }
                 },
-                modifier = Modifier.size(1.dp).alpha(0.01f),
+                modifier = Modifier.size(1.dp).clipToBounds(),
             )
         }
     }
