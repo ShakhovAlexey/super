@@ -248,13 +248,25 @@ fun App() {
         if (readSmsFlag) { MainActivity.readSms.value = false; tab = 4 }
         if (readSmsFlag || smsQ.pending.isNotEmpty()) startAuto()
     }
+    var scanDays by remember { mutableIntStateOf(60) }
+    fun scanSms(days: Int) {
+        val n = smsQ.add(smsQ.scanInbox(ctx, days))
+        val period = when { days >= 3650 -> "за всё время"; days >= 365 -> "за год"; days >= 180 -> "за полгода"; else -> "за 2 месяца" }
+        Toast.makeText(ctx, if (n > 0) "Нашёл новых чеков $period: $n — читаю" else "Новых чеков $period не нашёл", Toast.LENGTH_LONG).show()
+        startAuto()
+    }
     val smsPerms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res.values.all { it }) {
             smsQ.auto = true; smsAuto = true
-            val n = smsQ.add(smsQ.scanInbox(ctx))
-            Toast.makeText(ctx, if (n > 0) "Нашёл чеков в SMS: $n — читаю" else "Чеков в SMS за 2 месяца не нашёл. Новые буду ловить сам.", Toast.LENGTH_LONG).show()
-            startAuto()
+            scanSms(scanDays)
         } else Toast.makeText(ctx, "Без доступа к SMS чеки придётся добавлять через «Поделиться»", Toast.LENGTH_LONG).show()
+    }
+    fun smsScanOrAsk(days: Int) {
+        scanDays = days
+        val granted = listOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+            .all { ctx.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (granted) { smsQ.auto = true; smsAuto = true; scanSms(days) }
+        else smsPerms.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
     }
 
     val shared by MainActivity.sharedUrl
@@ -358,7 +370,7 @@ fun App() {
                     })
                 else -> ReceiptsScreen(c, receipts, photos, reading,
                     smsAuto = smsAuto, smsPending = smsPending.size,
-                    onSmsOn = { smsPerms.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)) },
+                    onSmsOn = { smsScanOrAsk(60) }, onSmsScan = { smsScanOrAsk(it) },
                     onSmsOff = { smsQ.auto = false; smsAuto = false },
                     onSmsRead = { startAuto() },
                     onKey = { keyDialog = true }, onShoot = { shoot() },
@@ -965,6 +977,7 @@ fun ItemDialog(cat: Catalog, item: MyItem, withClub: Boolean, onClose: () -> Uni
 @Composable
 fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, reading: Boolean,
                    smsAuto: Boolean, smsPending: Int, onSmsOn: () -> Unit, onSmsOff: () -> Unit, onSmsRead: () -> Unit,
+                   onSmsScan: (Int) -> Unit,
                    onKey: () -> Unit, onShoot: () -> Unit,
                    onGallery: () -> Unit, onClearPhotos: () -> Unit, onReadPhotos: () -> Unit, onOpen: (Receipt) -> Unit,
                    onLink: (String) -> Unit) {
@@ -988,7 +1001,14 @@ fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, rea
                 if (smsAuto) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (smsPending > 0) "Ждут чтения: $smsPending" else "Новых чеков нет", Modifier.weight(1f), color = Ink, fontSize = 14.sp)
                     if (smsPending > 0) Button(onClick = onSmsRead) { Text("Прочитать") }
-                    else TextButton(onClick = onSmsOn) { Text("Искать ещё раз") }
+                }
+                if (smsAuto) {
+                    Text("Найти чеки в SMS:", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("2 месяца" to 60, "полгода" to 182, "год" to 365, "всё время" to 3650).forEach { (label, d) ->
+                            AssistChip(onClick = { onSmsScan(d) }, label = { Text("за $label") })
+                        }
+                    }
                 }
             }
         }
