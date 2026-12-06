@@ -3,6 +3,8 @@
 package com.printix.supermarket
 
 import android.Manifest
+import kotlinx.coroutines.delay
+import kotlin.coroutines.resume
 import android.os.Build
 import android.os.Bundle
 import android.content.Intent
@@ -61,7 +63,10 @@ val Good = Color(0xFF15803D)
 val Club = Color(0xFF6D28D9)
 
 class MainActivity : ComponentActivity() {
-    companion object { val sharedUrl = mutableStateOf<String?>(null) }
+    companion object {
+        val sharedUrl = mutableStateOf<String?>(null)
+        val readSms = mutableStateOf(false)
+    }
 
     private fun readShare(i: Intent?) = Share.read(i)
 
@@ -69,11 +74,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         readShare(intent)
+        if (intent.getBooleanExtra(SmsReceiver.EXTRA_READ, false)) readSms.value = true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         readShare(intent)
+        if (intent?.getBooleanExtra(SmsReceiver.EXTRA_READ, false) == true) readSms.value = true
         if (Build.VERSION.SDK_INT >= 33) {
             registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
                 .launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -162,6 +169,20 @@ fun App() {
     }
 
     // ---- чеки ----
+    /** Сохранить чек и добавить в «Мои товары» то, чего там ещё нет. Возвращает, сколько добавлено. */
+    fun addReceipt(r: Receipt, chosen: List<ReceiptLine>): Int {
+        val c = cat
+        val all = rs.receipts + r
+        rs.receipts = all; receipts = all
+        var id = nextId()
+        val have = items.flatMap { it.codes }.toSet()
+        val add = chosen.filter { l -> (l.matched ?: l.code)?.let { it !in have } ?: true }.map { l ->
+            val code = l.matched ?: l.code
+            MyItem(id++, code?.let { c?.products?.get(it)?.ru } ?: l.ru, codes = listOfNotNull(code), regular = true)
+        }
+        save(items + add)
+        return add.size
+    }
     var reading by remember { mutableStateOf(false) }
     var newReceipt by remember { mutableStateOf<Receipt?>(null) }
     var showReceipt by remember { mutableStateOf<Receipt?>(null) }
@@ -182,6 +203,57 @@ fun App() {
             error = e.message ?: e.toString()
         } finally { reading = false }
     }
+    val smsQ = remember { SmsQueue(ctx) }
+    var smsPending by remember { mutableStateOf(smsQ.pending) }
+    var smsAuto by remember { mutableStateOf(smsQ.auto) }
+    var autoLinks by remember { mutableStateOf<List<String>>(emptyList()) }
+    var autoIndex by remember { mutableIntStateOf(0) }
+    var autoAdded by remember { mutableIntStateOf(0) }
+    var autoOk by remember { mutableIntStateOf(0) }
+    var autoBusy by remember { mutableStateOf(false) }
+    fun startAuto() {
+        smsPending = smsQ.pending
+        if (smsPending.isEmpty() || autoLinks.isNotEmpty()) return
+        if (rs.apiKey.isBlank()) { keyDialog = true; return }
+        autoAdded = 0; autoOk = 0; autoIndex = 0; autoLinks = smsPending
+    }
+    fun finishAutoStep(link: String) {
+        smsQ.markDone(link); smsPending = smsQ.pending
+        if (autoIndex + 1 >= autoLinks.size) {
+            Toast.makeText(ctx, "Прочитано чеков: $autoOk из ${autoLinks.size}, новых товаров: $autoAdded", Toast.LENGTH_LONG).show()
+            autoLinks = emptyList(); autoIndex = 0
+        } else autoIndex++
+    }
+    fun onAutoText(link: String, text: String?) {
+        val c = cat
+        if (text == null || c == null) { finishAutoStep(link); return }
+        autoBusy = true
+        scope.launch {
+            try {
+                val r = ReceiptReader.toReceipt(ReceiptReader.fromText(rs.apiKey, text), c, System.currentTimeMillis())
+                if (r.lines.isNotEmpty()) { autoAdded += addReceipt(r, r.lines); autoOk++ }
+            } catch (e: Exception) {
+                if (e.message?.contains("Ключ") == true) { error = e.message; autoLinks = emptyList(); autoBusy = false; return@launch }
+            }
+            autoBusy = false
+            finishAutoStep(link)
+        }
+    }
+    val readSmsFlag by MainActivity.readSms
+    LaunchedEffect(readSmsFlag, cat != null) {
+        if (cat == null) return@LaunchedEffect
+        if (readSmsFlag) { MainActivity.readSms.value = false; tab = 4 }
+        if (readSmsFlag || smsQ.pending.isNotEmpty()) startAuto()
+    }
+    val smsPerms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (res.values.all { it }) {
+            smsQ.auto = true; smsAuto = true
+            val n = smsQ.add(smsQ.scanInbox(ctx))
+            Toast.makeText(ctx, if (n > 0) "Нашёл чеков в SMS: $n — читаю" else "Чеков в SMS за 2 месяца не нашёл. Новые буду ловить сам.", Toast.LENGTH_LONG).show()
+            startAuto()
+        } else Toast.makeText(ctx, "Без доступа к SMS чеки придётся добавлять через «Поделиться»", Toast.LENGTH_LONG).show()
+    }
+
     val shared by MainActivity.sharedUrl
     LaunchedEffect(shared, cat != null) {
         val url = shared ?: return@LaunchedEffect
@@ -282,6 +354,10 @@ fun App() {
                         } else openCode = code
                     })
                 else -> ReceiptsScreen(c, receipts, photos, reading,
+                    smsAuto = smsAuto, smsPending = smsPending.size,
+                    onSmsOn = { smsPerms.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)) },
+                    onSmsOff = { smsQ.auto = false; smsAuto = false },
+                    onSmsRead = { startAuto() },
                     onKey = { keyDialog = true }, onShoot = { shoot() },
                     onGallery = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onClearPhotos = { photos = emptyList() },
@@ -309,8 +385,14 @@ fun App() {
     webUrl?.let { url ->
         WebReceiptDialog(url, onClose = { webUrl = null }, onText = { text ->
             webUrl = null
+            smsQ.add(listOf(url)); smsQ.markDone(url); smsPending = smsQ.pending
             readWith { key -> ReceiptReader.fromText(key, text) }
         })
+    }
+
+    autoLinks.getOrNull(autoIndex)?.let { link ->
+        AutoReceiptRunner(link, autoIndex + 1, autoLinks.size, autoBusy, onText = { t -> onAutoText(link, t) },
+            onStop = { autoLinks = emptyList(); autoIndex = 0 })
     }
 
     error?.let { msg ->
@@ -338,17 +420,9 @@ fun App() {
         ReceiptDialog(c, r, isNew = true, existingCodes = items.flatMap { it.codes }.toSet(),
             onClose = { newReceipt = null },
             onSave = { chosen ->
-                val all = rs.receipts + r
-                rs.receipts = all; receipts = all
-                var id = nextId()
-                val have = items.flatMap { it.codes }.toSet()
-                val add = chosen.filter { l -> (l.matched ?: l.code)?.let { it !in have } ?: true }.map { l ->
-                    val code = l.matched ?: l.code
-                    MyItem(id++, code?.let { c.products[it]?.ru } ?: l.ru, codes = listOfNotNull(code), regular = true)
-                }
-                save(items + add)
+                val n = addReceipt(r, chosen)
                 photos = emptyList(); newReceipt = null
-                Toast.makeText(ctx, "Чек сохранён, в «Мои товары» добавлено: ${add.size}", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, "Чек сохранён, в «Мои товары» добавлено: $n", Toast.LENGTH_LONG).show()
             })
     }
     showReceipt?.let { r ->
@@ -885,7 +959,9 @@ fun ItemDialog(cat: Catalog, item: MyItem, withClub: Boolean, onClose: () -> Uni
 // ---------- Экран «Чеки» ----------
 
 @Composable
-fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, reading: Boolean, onKey: () -> Unit, onShoot: () -> Unit,
+fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, reading: Boolean,
+                   smsAuto: Boolean, smsPending: Int, onSmsOn: () -> Unit, onSmsOff: () -> Unit, onSmsRead: () -> Unit,
+                   onKey: () -> Unit, onShoot: () -> Unit,
                    onGallery: () -> Unit, onClearPhotos: () -> Unit, onReadPhotos: () -> Unit, onOpen: (Receipt) -> Unit,
                    onLink: (String) -> Unit) {
     var link by remember { mutableStateOf("") }
@@ -893,6 +969,23 @@ fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, rea
         item {
             Header("Чеки", "покупки и цены из чеков") {
                 IconButton(onClick = onKey) { Icon(Icons.Filled.Settings, "Ключ Claude API") }
+            }
+        }
+        item {
+            CardBox {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Чеки из SMS — автоматически", fontWeight = FontWeight.SemiBold, color = Ink)
+                        Text(if (smsAuto) "Пришла SMS с чеком — пришлю уведомление, нажмёшь — всё добавится само."
+                             else "Включи — найду чеки в SMS за 2 месяца и буду ловить новые.", fontSize = 13.sp, color = Muted)
+                    }
+                    Switch(smsAuto, { on -> if (on) onSmsOn() else onSmsOff() })
+                }
+                if (smsAuto) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (smsPending > 0) "Ждут чтения: $smsPending" else "Новых чеков нет", Modifier.weight(1f), color = Ink, fontSize = 14.sp)
+                    if (smsPending > 0) Button(onClick = onSmsRead) { Text("Прочитать") }
+                    else TextButton(onClick = onSmsOn) { Text("Искать ещё раз") }
+                }
             }
         }
         item {
@@ -1194,5 +1287,58 @@ fun TodayScreen(
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+
+// ---------- Автоматическое чтение чеков из SMS ----------
+
+@Composable
+fun AutoReceiptRunner(url: String, n: Int, total: Int, busy: Boolean, onText: (String?) -> Unit, onStop: () -> Unit) {
+    var web by remember { mutableStateOf<WebView?>(null) }
+    var loadedUrl by remember { mutableStateOf<String?>(null) }
+    val currentUrl by rememberUpdatedState(url)
+    var status by remember(url) { mutableStateOf("Открываю чек…") }
+    // ждём загрузки страницы, затем забираем текст; если пусто — ещё пару попыток
+    LaunchedEffect(url, loadedUrl) {
+        if (loadedUrl != url) return@LaunchedEffect
+        repeat(4) { attempt ->
+            delay(2500L + attempt * 1500L)
+            val text = kotlinx.coroutines.suspendCancellableCoroutine<String> { cont ->
+                web?.evaluateJavascript("(function(){return document.body ? document.body.innerText : ''})()") { res ->
+                    cont.resume(runCatching { org.json.JSONArray("[" + (res ?: "\"\"") + "]").getString(0) }.getOrDefault(""))
+                } ?: cont.resume("")
+            }
+            if (text.length > 150 && text.count { it.isDigit() } > 20) { status = "Читаю чек…"; onText(text); return@LaunchedEffect }
+        }
+        onText(null) // не загрузился — пропускаем
+    }
+    LaunchedEffect(url) { loadedUrl = null; web?.loadUrl(url) }
+    FullScreen(onStop) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Чек $n из $total", fontWeight = FontWeight.Bold, color = Ink)
+                    Text(if (busy) "Разбираю и добавляю покупки…" else status, fontSize = 13.sp, color = Muted)
+                }
+                TextButton(onClick = onStop) { Text("Стоп") }
+            }
+            AndroidView(
+                factory = { c ->
+                    WebView(c).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, u: String?) { loadedUrl = currentUrl }
+                        }
+                        loadUrl(url)
+                        web = this
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        }
     }
 }
