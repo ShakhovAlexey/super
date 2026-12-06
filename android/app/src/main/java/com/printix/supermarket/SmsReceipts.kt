@@ -15,14 +15,21 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import org.json.JSONArray
 
-/** Ссылка на электронный чек в тексте SMS (или null) */
-fun findReceiptLink(text: String): String? {
-    val links = Regex("https?://[^\\s\"'<>]+").findAll(text).map { it.value.trimEnd('.', ',', ')') }.toList()
-    if (links.isEmpty()) return null
-    links.firstOrNull { "pairzon" in it || "receipt" in it.lowercase() || "kabala" in it.lowercase() }?.let { return it }
-    val t = text.lowercase()
-    val looksLikeReceipt = listOf("קבלה", "חשבונית", "קבלתך", "הקבלה", "receipt", "чек").any { it in t }
-    return if (looksLikeReceipt) links.first() else null
+/**
+ * Ссылка на электронный чек в тексте SMS (или null).
+ * Берём только ссылки Pairzon — через него приходят чеки Merkaza и Кешет Теамим.
+ * Всё остальное (аптеки, связь, реклама) не трогаем.
+ */
+fun findReceiptLink(text: String): String? =
+    Regex("https?://public\\.pairzon\\.com/[^\\s\"'<>]+").find(text)?.value?.trimEnd('.', ',', ')')
+
+/** Номер сети в ссылке Pairzon -> наш код магазина */
+private val PAIRZON_CHAINS = mapOf("1246" to "M", "1331" to "S")
+
+fun storeFromLink(link: String): String? {
+    val id = Regex("pairzon\\.com/(\\d+)/").find(link)?.groupValues?.get(1)
+        ?: Regex("[?&]p=(\\d+)").find(link)?.groupValues?.get(1)
+    return id?.let { PAIRZON_CHAINS[it] }
 }
 
 /** Очередь чеков из SMS: ещё не прочитанные и уже обработанные ссылки */
@@ -36,6 +43,7 @@ class SmsQueue(ctx: Context) {
 
     val pending: List<String> get() = list("pending")
     val done: Set<String> get() = list("done").toSet()
+    val failed: List<String> get() = list("failed")
 
     var auto: Boolean
         get() = sp.getBoolean("auto", false)
@@ -43,7 +51,7 @@ class SmsQueue(ctx: Context) {
 
     /** Добавить ссылки, которых ещё не было. Возвращает, сколько новых. */
     fun add(links: List<String>): Int {
-        val known = done + pending
+        val known = done + pending + failed
         val fresh = links.distinct().filter { it !in known }
         if (fresh.isNotEmpty()) put("pending", pending + fresh)
         return fresh.size
@@ -51,8 +59,20 @@ class SmsQueue(ctx: Context) {
 
     fun markDone(link: String) {
         put("pending", pending - link)
-        put("done", (list("done") + link).takeLast(500))
+        put("failed", failed - link)
+        put("done", (list("done") + link).takeLast(1000))
     }
+
+    /** Не прочиталось — откладываем в «не прочитались», чтобы можно было повторить */
+    fun markFailed(link: String) {
+        put("pending", pending - link)
+        put("failed", (failed + link).distinct())
+    }
+
+    fun retryFailed() { put("pending", (pending + failed).distinct()); put("failed", emptyList()) }
+
+    /** Забыть всё: можно заново искать и читать все чеки */
+    fun reset() { put("pending", emptyList()); put("failed", emptyList()); put("done", emptyList()) }
 
     /** Ссылки на чеки во входящих SMS за последние [days] дней */
     fun scanInbox(ctx: Context, days: Int = 60): List<String> {

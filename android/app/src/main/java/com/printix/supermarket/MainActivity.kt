@@ -219,8 +219,10 @@ fun App() {
         if (rs.apiKey.isBlank()) { keyDialog = true; return }
         autoAdded = 0; autoOk = 0; autoDone = 0; autoIndex = 0; autoLinks = smsPending
     }
-    fun oneDone(link: String) {
-        smsQ.markDone(link); smsPending = smsQ.pending
+    var smsFailed by remember { mutableStateOf(smsQ.failed.size) }
+    fun oneDone(link: String, ok: Boolean = true) {
+        if (ok) smsQ.markDone(link) else smsQ.markFailed(link)
+        smsPending = smsQ.pending; smsFailed = smsQ.failed.size
         autoDone++
         if (autoDone >= autoLinks.size && autoLinks.isNotEmpty()) {
             Toast.makeText(ctx, "Прочитано чеков: $autoOk из ${autoLinks.size}, новых товаров: $autoAdded", Toast.LENGTH_LONG).show()
@@ -230,16 +232,21 @@ fun App() {
     fun onAutoText(link: String, text: String?) {
         autoIndex++ // сразу открываем следующую страницу, не дожидаясь Claude
         val c = cat
-        if (text == null || c == null) { oneDone(link); return }
+        if (text == null || c == null) { oneDone(link, ok = false); return }
         scope.launch {
             claudeSlots.acquire()
+            var ok = false
             try {
-                val r = ReceiptReader.toReceipt(ReceiptReader.fromText(rs.apiKey, text), c, System.currentTimeMillis())
-                if (r.lines.isNotEmpty()) { autoAdded += addReceipt(r, r.lines); autoOk++ }
+                var r = ReceiptReader.toReceipt(ReceiptReader.fromText(rs.apiKey, text), c, System.currentTimeMillis())
+                storeFromLink(link)?.let { st -> r = r.copy(store = st, storeName = Stores.full[st] ?: r.storeName) }
+                if (r.store == "?") ok = true // не наш магазин — просто пропускаем
+                else if (r.lines.isNotEmpty() && rs.receipts.none { it.store == r.store && it.date == r.date && Math.abs(it.total - r.total) < 0.01 }) {
+                    autoAdded += addReceipt(r, r.lines); autoOk++; ok = true
+                } else ok = r.lines.isNotEmpty() // такой чек уже есть
             } catch (e: Exception) {
                 if (e.message?.contains("Ключ") == true) { error = e.message; autoLinks = emptyList() }
             } finally { claudeSlots.release() }
-            if (autoLinks.isNotEmpty()) oneDone(link)
+            if (autoLinks.isNotEmpty()) oneDone(link, ok)
         }
     }
     val readSmsFlag by MainActivity.readSms
@@ -373,6 +380,12 @@ fun App() {
                     onSmsOn = { smsScanOrAsk(60) }, onSmsScan = { smsScanOrAsk(it) },
                     onSmsOff = { smsQ.auto = false; smsAuto = false },
                     onSmsRead = { startAuto() },
+                    smsFailed = smsFailed,
+                    onSmsRetry = { smsQ.retryFailed(); smsFailed = 0; startAuto() },
+                    onDeleteAllReceipts = {
+                        rs.receipts = emptyList(); receipts = emptyList(); smsQ.reset(); smsPending = emptyList(); smsFailed = 0
+                        Toast.makeText(ctx, "Чеки удалены. Теперь можно нажать «за всё время»", Toast.LENGTH_LONG).show()
+                    },
                     onKey = { keyDialog = true }, onShoot = { shoot() },
                     onGallery = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onClearPhotos = { photos = emptyList() },
@@ -977,7 +990,7 @@ fun ItemDialog(cat: Catalog, item: MyItem, withClub: Boolean, onClose: () -> Uni
 @Composable
 fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, reading: Boolean,
                    smsAuto: Boolean, smsPending: Int, onSmsOn: () -> Unit, onSmsOff: () -> Unit, onSmsRead: () -> Unit,
-                   onSmsScan: (Int) -> Unit,
+                   onSmsScan: (Int) -> Unit, smsFailed: Int, onSmsRetry: () -> Unit, onDeleteAllReceipts: () -> Unit,
                    onKey: () -> Unit, onShoot: () -> Unit,
                    onGallery: () -> Unit, onClearPhotos: () -> Unit, onReadPhotos: () -> Unit, onOpen: (Receipt) -> Unit,
                    onLink: (String) -> Unit) {
@@ -1001,6 +1014,10 @@ fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, rea
                 if (smsAuto) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (smsPending > 0) "Ждут чтения: $smsPending" else "Новых чеков нет", Modifier.weight(1f), color = Ink, fontSize = 14.sp)
                     if (smsPending > 0) Button(onClick = onSmsRead) { Text("Прочитать") }
+                }
+                if (smsFailed > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Не прочитались: $smsFailed", Modifier.weight(1f), color = Sale, fontSize = 14.sp)
+                    TextButton(onClick = onSmsRetry) { Text("Повторить") }
                 }
                 if (smsAuto) {
                     Text("Найти чеки в SMS:", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 6.dp))
@@ -1039,6 +1056,17 @@ fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, rea
             }
         }
         if (receipts.isNotEmpty()) {
+            item {
+                var ask by remember { mutableStateOf(false) }
+                TextButton(onClick = { ask = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Icon(Icons.Filled.DeleteSweep, null, tint = Sale); Spacer(Modifier.width(6.dp)); Text("Удалить все чеки и начать заново", color = Sale)
+                }
+                if (ask) AlertDialog(onDismissRequest = { ask = false },
+                    title = { Text("Удалить все чеки?") },
+                    text = { Text("Удалятся все ${receipts.size} чеков и цены из них. Приложение забудет, какие SMS уже читало, — потом нажми «за всё время», и чеки прочитаются заново. «Мои товары» не трогаются (их можно очистить отдельно).") },
+                    confirmButton = { TextButton(onClick = { onDeleteAllReceipts(); ask = false }) { Text("Удалить", color = Sale) } },
+                    dismissButton = { TextButton(onClick = { ask = false }) { Text("Отмена") } })
+            }
             item {
                 val month = receipts.filter { it.date.take(7) == receipts.maxOf { r -> r.date }.take(7) }
                 Text("Чеков: ${receipts.size} · за последний месяц ${fmt(Math.round(month.sumOf { it.total } * 100) / 100.0)} ₪",
@@ -1330,14 +1358,14 @@ fun AutoReceiptRunner(url: String?, done: Int, total: Int, added: Int, onText: (
         loadedUrl = null
         val u = url ?: return@LaunchedEffect
         web?.loadUrl(u)
-        delay(30000)
+        delay(45000)
         emit(u, null)
     }
     // как только страница загрузилась — проверяем текст каждые 0,8 с, максимум ~12 с
     LaunchedEffect(url, loadedUrl) {
         val u = url ?: return@LaunchedEffect
         if (loadedUrl != u) return@LaunchedEffect
-        repeat(15) {
+        repeat(25) {
             // браузер может не ответить — ждём не больше 3 с
             val text = kotlinx.coroutines.withTimeoutOrNull(3000) {
                 kotlinx.coroutines.suspendCancellableCoroutine<String> { cont ->
