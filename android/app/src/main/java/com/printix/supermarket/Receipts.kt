@@ -101,7 +101,7 @@ object ReceiptReader {
         val body = JSONObject().put("model", model).put("max_tokens", 8000)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
         val c = URL(API).openConnection() as HttpURLConnection
-        c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 20000; c.readTimeout = 180000
+        c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 20000; c.readTimeout = 90000
         c.setRequestProperty("x-api-key", key.trim())
         c.setRequestProperty("anthropic-version", "2023-06-01")
         c.setRequestProperty("content-type", "application/json")

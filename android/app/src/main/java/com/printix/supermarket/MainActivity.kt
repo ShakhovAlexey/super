@@ -1325,32 +1325,33 @@ fun AutoReceiptRunner(url: String?, done: Int, total: Int, added: Int, onText: (
     val currentUrl by rememberUpdatedState(url)
     val handled = remember { mutableSetOf<String>() }
     fun emit(u: String, t: String?) { if (handled.add(u)) onText(u, t) }
+    // открыть страницу; через 30 с в любом случае идём дальше (сторож от зависаний)
     LaunchedEffect(url) {
         loadedUrl = null
-        if (url != null) web?.loadUrl(url)
+        val u = url ?: return@LaunchedEffect
+        web?.loadUrl(u)
+        delay(30000)
+        emit(u, null)
     }
     // как только страница загрузилась — проверяем текст каждые 0,8 с, максимум ~12 с
     LaunchedEffect(url, loadedUrl) {
         val u = url ?: return@LaunchedEffect
         if (loadedUrl != u) return@LaunchedEffect
         repeat(15) {
-            val text = kotlinx.coroutines.suspendCancellableCoroutine<String> { cont ->
-                web?.evaluateJavascript("(function(){return document.body ? document.body.innerText : ''})()") { res ->
-                    cont.resume(runCatching { org.json.JSONArray("[" + (res ?: "\"\"") + "]").getString(0) }.getOrDefault(""))
-                } ?: cont.resume("")
-            }
+            // браузер может не ответить — ждём не больше 3 с
+            val text = kotlinx.coroutines.withTimeoutOrNull(3000) {
+                kotlinx.coroutines.suspendCancellableCoroutine<String> { cont ->
+                    web?.evaluateJavascript("(function(){return document.body ? document.body.innerText : ''})()") { res ->
+                        if (cont.isActive) cont.resume(runCatching { org.json.JSONArray("[" + (res ?: "\"\"") + "]").getString(0) }.getOrDefault(""))
+                    } ?: cont.resume("")
+                }
+            } ?: ""
             if (text.length > 150 && text.count { it.isDigit() } > 20 && ("₪" in text || "סה" in text || text.count { it == '.' } > 10)) {
                 emit(u, text); return@LaunchedEffect
             }
             delay(800)
         }
         emit(u, null) // не загрузился — пропускаем
-    }
-    // страница не загрузилась совсем за 25 с — тоже пропускаем
-    LaunchedEffect(url) {
-        val u = url ?: return@LaunchedEffect
-        delay(25000)
-        if (loadedUrl != u && currentUrl == u) emit(u, null)
     }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0xFF1F2937)).statusBarsPadding()
@@ -1378,7 +1379,7 @@ fun AutoReceiptRunner(url: String?, done: Int, total: Int, added: Int, onText: (
                         web = this
                     }
                 },
-                modifier = Modifier.size(1.dp).clipToBounds(),
+                modifier = Modifier.fillMaxWidth().height(1.dp).clipToBounds(),
             )
         }
     }
