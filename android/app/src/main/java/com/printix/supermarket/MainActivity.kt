@@ -39,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -207,36 +208,38 @@ fun App() {
     var smsPending by remember { mutableStateOf(smsQ.pending) }
     var smsAuto by remember { mutableStateOf(smsQ.auto) }
     var autoLinks by remember { mutableStateOf<List<String>>(emptyList()) }
-    var autoIndex by remember { mutableIntStateOf(0) }
+    var autoIndex by remember { mutableIntStateOf(0) }      // какую страницу открываем
     var autoAdded by remember { mutableIntStateOf(0) }
     var autoOk by remember { mutableIntStateOf(0) }
-    var autoBusy by remember { mutableStateOf(false) }
+    var autoDone by remember { mutableIntStateOf(0) }        // сколько чеков обработано полностью
+    val claudeSlots = remember { kotlinx.coroutines.sync.Semaphore(3) }
     fun startAuto() {
         smsPending = smsQ.pending
         if (smsPending.isEmpty() || autoLinks.isNotEmpty()) return
         if (rs.apiKey.isBlank()) { keyDialog = true; return }
-        autoAdded = 0; autoOk = 0; autoIndex = 0; autoLinks = smsPending
+        autoAdded = 0; autoOk = 0; autoDone = 0; autoIndex = 0; autoLinks = smsPending
     }
-    fun finishAutoStep(link: String) {
+    fun oneDone(link: String) {
         smsQ.markDone(link); smsPending = smsQ.pending
-        if (autoIndex + 1 >= autoLinks.size) {
+        autoDone++
+        if (autoDone >= autoLinks.size && autoLinks.isNotEmpty()) {
             Toast.makeText(ctx, "Прочитано чеков: $autoOk из ${autoLinks.size}, новых товаров: $autoAdded", Toast.LENGTH_LONG).show()
-            autoLinks = emptyList(); autoIndex = 0
-        } else autoIndex++
+            autoLinks = emptyList(); autoIndex = 0; autoDone = 0
+        }
     }
     fun onAutoText(link: String, text: String?) {
+        autoIndex++ // сразу открываем следующую страницу, не дожидаясь Claude
         val c = cat
-        if (text == null || c == null) { finishAutoStep(link); return }
-        autoBusy = true
+        if (text == null || c == null) { oneDone(link); return }
         scope.launch {
+            claudeSlots.acquire()
             try {
                 val r = ReceiptReader.toReceipt(ReceiptReader.fromText(rs.apiKey, text), c, System.currentTimeMillis())
                 if (r.lines.isNotEmpty()) { autoAdded += addReceipt(r, r.lines); autoOk++ }
             } catch (e: Exception) {
-                if (e.message?.contains("Ключ") == true) { error = e.message; autoLinks = emptyList(); autoBusy = false; return@launch }
-            }
-            autoBusy = false
-            finishAutoStep(link)
+                if (e.message?.contains("Ключ") == true) { error = e.message; autoLinks = emptyList() }
+            } finally { claudeSlots.release() }
+            if (autoLinks.isNotEmpty()) oneDone(link)
         }
     }
     val readSmsFlag by MainActivity.readSms
@@ -390,9 +393,10 @@ fun App() {
         })
     }
 
-    autoLinks.getOrNull(autoIndex)?.let { link ->
-        AutoReceiptRunner(link, autoIndex + 1, autoLinks.size, autoBusy, onText = { t -> onAutoText(link, t) },
-            onStop = { autoLinks = emptyList(); autoIndex = 0 })
+    if (autoLinks.isNotEmpty()) {
+        AutoReceiptRunner(autoLinks.getOrNull(autoIndex), autoDone, autoLinks.size, autoAdded,
+            onText = { link, t -> onAutoText(link, t) },
+            onStop = { autoLinks = emptyList(); autoIndex = 0; autoDone = 0 })
     }
 
     error?.let { msg ->
@@ -1293,51 +1297,68 @@ fun TodayScreen(
 
 // ---------- Автоматическое чтение чеков из SMS ----------
 
+/** Полоска сверху «Читаю чеки…» + невидимый браузер, который открывает страницы чеков по одной */
 @Composable
-fun AutoReceiptRunner(url: String, n: Int, total: Int, busy: Boolean, onText: (String?) -> Unit, onStop: () -> Unit) {
+fun AutoReceiptRunner(url: String?, done: Int, total: Int, added: Int, onText: (String, String?) -> Unit, onStop: () -> Unit) {
     var web by remember { mutableStateOf<WebView?>(null) }
     var loadedUrl by remember { mutableStateOf<String?>(null) }
     val currentUrl by rememberUpdatedState(url)
-    var status by remember(url) { mutableStateOf("Открываю чек…") }
-    // ждём загрузки страницы, затем забираем текст; если пусто — ещё пару попыток
+    val handled = remember { mutableSetOf<String>() }
+    fun emit(u: String, t: String?) { if (handled.add(u)) onText(u, t) }
+    LaunchedEffect(url) {
+        loadedUrl = null
+        if (url != null) web?.loadUrl(url)
+    }
+    // как только страница загрузилась — проверяем текст каждые 0,8 с, максимум ~12 с
     LaunchedEffect(url, loadedUrl) {
-        if (loadedUrl != url) return@LaunchedEffect
-        repeat(4) { attempt ->
-            delay(2500L + attempt * 1500L)
+        val u = url ?: return@LaunchedEffect
+        if (loadedUrl != u) return@LaunchedEffect
+        repeat(15) {
             val text = kotlinx.coroutines.suspendCancellableCoroutine<String> { cont ->
                 web?.evaluateJavascript("(function(){return document.body ? document.body.innerText : ''})()") { res ->
                     cont.resume(runCatching { org.json.JSONArray("[" + (res ?: "\"\"") + "]").getString(0) }.getOrDefault(""))
                 } ?: cont.resume("")
             }
-            if (text.length > 150 && text.count { it.isDigit() } > 20) { status = "Читаю чек…"; onText(text); return@LaunchedEffect }
-        }
-        onText(null) // не загрузился — пропускаем
-    }
-    LaunchedEffect(url) { loadedUrl = null; web?.loadUrl(url) }
-    FullScreen(onStop) {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Чек $n из $total", fontWeight = FontWeight.Bold, color = Ink)
-                    Text(if (busy) "Разбираю и добавляю покупки…" else status, fontSize = 13.sp, color = Muted)
-                }
-                TextButton(onClick = onStop) { Text("Стоп") }
+            if (text.length > 150 && text.count { it.isDigit() } > 20 && ("₪" in text || "סה" in text || text.count { it == '.' } > 10)) {
+                emit(u, text); return@LaunchedEffect
             }
+            delay(800)
+        }
+        emit(u, null) // не загрузился — пропускаем
+    }
+    // страница не загрузилась совсем за 25 с — тоже пропускаем
+    LaunchedEffect(url) {
+        val u = url ?: return@LaunchedEffect
+        delay(25000)
+        if (loadedUrl != u && currentUrl == u) emit(u, null)
+    }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0xFF1F2937)).statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                Spacer(Modifier.width(10.dp))
+                Text("Читаю чеки из SMS: $done из $total" + (if (added > 0) " · новых товаров $added" else ""),
+                    Modifier.weight(1f), color = Color.White, fontSize = 14.sp)
+                TextButton(onClick = onStop) { Text("Стоп", color = Color.White) }
+            }
+            LinearProgressIndicator(progress = { if (total == 0) 0f else done.toFloat() / total }, Modifier.fillMaxWidth(),
+                color = Color(0xFF4ADE80), trackColor = Color(0x33FFFFFF))
+            // невидимый браузер (1×1) — страницы чеков собираются JavaScript-ом, поэтому нужен настоящий браузер
             AndroidView(
                 factory = { c ->
                     WebView(c).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.blockNetworkImage = true // картинки не нужны — быстрее
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, u: String?) { loadedUrl = currentUrl }
                         }
-                        loadUrl(url)
+                        currentUrl?.let { loadUrl(it) }
                         web = this
                     }
                 },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.size(1.dp).alpha(0.01f),
             )
         }
     }
