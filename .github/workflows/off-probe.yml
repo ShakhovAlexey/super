@@ -1,0 +1,15 @@
+name: Проверка Open Food Facts (разовая)
+on:
+  workflow_dispatch:
+  push:
+    paths: ["probe/off_probe.py", ".github/workflows/off-probe.yml"]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release download data-latest -p items.json.gz
+      - run: python3 probe/off_probe.py
