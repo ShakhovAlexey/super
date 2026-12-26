@@ -84,7 +84,7 @@ fun storeFromName(n: String): String {
 object ReceiptReader {
     private const val API = "https://api.anthropic.com/v1/messages"
     private const val TEXT_MODEL = "claude-haiku-5-5"
-    private const val PHOTO_MODEL = "claude-sonnet-5-5"
+    private const val PHOTO_MODEL = "claude-opus-5-5" // фото мелкого чека — нужна самая точная модель
 
     private val PROMPT = """
 Это чек израильского супермаркета. Верни ТОЛЬКО JSON без пояснений:
@@ -95,6 +95,9 @@ object ReceiptReader {
 Правила: строки депозита за бутылки (פיקדון) НЕ включай в lines. Строки скидок (красные, со знаком минус, «מבצע», «מגוון») НЕ включай
 в lines — только сложи их в discounts. Код товара — это число под/рядом с названием (часто 13 цифр, у весовых короткий).
 Если дата в формате ДД-ММ — года ставь как в чеке. Не выдумывай: чего нет в чеке — null.
+Как устроен израильский бумажный чек: строка «штрихкод название сумма», под ней иногда «2 X 9.90 יחידה» (количество × цена)
+или «0.516 X 68.99 ק"ג» (вес × цена за кг) и сумма; строки «* הנחה …» со знаком минус — это скидки.
+Числа читай очень внимательно, сумма строк минус скидки должна сходиться с «לתשלום».
 """.trimIndent()
 
     private fun call(key: String, model: String, content: JSONArray): JSONObject {
@@ -142,21 +145,36 @@ object ReceiptReader {
         call(key, TEXT_MODEL, JSONArray().put(JSONObject().put("type", "text").put("text", PROMPT + "\n\nТекст чека:\n" + t)))
     }
 
-    /** Фото бумажного чека (одно или несколько — для длинного чека) */
+    /** Фото бумажного чека (одно или несколько). Длинный чек режем на куски, чтобы мелкий текст не терялся. */
     suspend fun fromPhotos(ctx: Context, key: String, uris: List<Uri>): JSONObject = withContext(Dispatchers.IO) {
         val content = JSONArray()
+        var parts = 0
+        fun addImage(b: Bitmap) {
+            val scale = minOf(1f, 1500f / b.width, 1500f / b.height)
+            val small = if (scale < 1f) Bitmap.createScaledBitmap(b, (b.width * scale).toInt(), (b.height * scale).toInt(), true) else b
+            val bos = ByteArrayOutputStream()
+            small.compress(Bitmap.CompressFormat.JPEG, 90, bos)
+            content.put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64")
+                .put("media_type", "image/jpeg").put("data", Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP))))
+            parts++
+        }
         uris.take(5).forEach { uri ->
             val bmp = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
                 ?: throw IllegalStateException("Не удалось открыть фото")
-            val scale = minOf(1f, 2200f / maxOf(bmp.width, bmp.height))
-            val small = if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
-            val bos = ByteArrayOutputStream()
-            small.compress(Bitmap.CompressFormat.JPEG, 85, bos)
-            content.put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64")
-                .put("media_type", "image/jpeg").put("data", Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP))))
+            // высокий узкий чек: режем по высоте на куски ~1.3 ширины с нахлёстом 12%
+            if (bmp.height > bmp.width * 1.8f) {
+                val step = (bmp.width * 1.3f).toInt()
+                val overlap = (step * 0.12f).toInt()
+                var y = 0
+                while (y < bmp.height && parts < 16) {
+                    val h = minOf(step + overlap, bmp.height - y)
+                    addImage(Bitmap.createBitmap(bmp, 0, y, bmp.width, h))
+                    y += step
+                }
+            } else addImage(bmp)
         }
         content.put(JSONObject().put("type", "text").put("text",
-            PROMPT + if (uris.size > 1) "\nЭто ${uris.size} фото одного длинного чека по порядку — не дублируй строки на стыках." else ""))
+            PROMPT + if (parts > 1) "\nЭто $parts фрагментов одного чека сверху вниз с нахлёстом — строки на стыках не дублируй." else ""))
         call(key, PHOTO_MODEL, content)
     }
 

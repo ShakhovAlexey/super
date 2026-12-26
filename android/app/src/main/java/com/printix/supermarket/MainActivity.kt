@@ -190,6 +190,7 @@ fun App() {
     var photos by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var keyDialog by remember { mutableStateOf(false) }
     var webUrl by remember { mutableStateOf<String?>(null) }
+    var pasteJson by remember { mutableStateOf(false) }
     fun readWith(block: suspend (String) -> org.json.JSONObject) = scope.launch {
         val key = rs.apiKey
         if (key.isBlank()) { keyDialog = true; return@launch }
@@ -390,7 +391,7 @@ fun App() {
                     onGallery = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onClearPhotos = { photos = emptyList() },
                     onReadPhotos = { val ps = photos; readWith { key -> ReceiptReader.fromPhotos(ctx, key, ps) } },
-                    onOpen = { showReceipt = it }, onLink = { webUrl = it })
+                    onOpen = { showReceipt = it }, onLink = { webUrl = it }, onPasteJson = { pasteJson = true })
             }
         }
     }
@@ -422,6 +423,29 @@ fun App() {
         AutoReceiptRunner(autoLinks.getOrNull(autoIndex), autoDone, autoLinks.size, autoAdded,
             onText = { link, t -> onAutoText(link, t) },
             onStop = { autoLinks = emptyList(); autoIndex = 0; autoDone = 0 })
+    }
+
+    if (pasteJson) {
+        var t by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { pasteJson = false },
+            title = { Text("Вставить чек текстом") },
+            text = {
+                Column {
+                    Text("Пришли фото чека Claude в чат — он даст текст, начинающийся с {\"store\". Скопируй его целиком и вставь сюда.",
+                        fontSize = 13.sp, color = Muted)
+                    OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 320.dp).padding(top = 8.dp),
+                        placeholder = { Text("{\"store\": …}") })
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                val c = cat
+                try {
+                    val js = t.substring(t.indexOf('{'), t.lastIndexOf('}') + 1)
+                    newReceipt = ReceiptReader.toReceipt(org.json.JSONObject(js), c ?: return@TextButton, System.currentTimeMillis())
+                    pasteJson = false
+                } catch (e: Exception) { error = "Не получилось разобрать текст. Скопируй его целиком, от { до }." }
+            }) { Text("Добавить") } },
+            dismissButton = { TextButton(onClick = { pasteJson = false }) { Text("Отмена") } })
     }
 
     error?.let { msg ->
@@ -993,7 +1017,7 @@ fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, rea
                    onSmsScan: (Int) -> Unit, smsFailed: Int, onSmsRetry: () -> Unit, onDeleteAllReceipts: () -> Unit,
                    onKey: () -> Unit, onShoot: () -> Unit,
                    onGallery: () -> Unit, onClearPhotos: () -> Unit, onReadPhotos: () -> Unit, onOpen: (Receipt) -> Unit,
-                   onLink: (String) -> Unit) {
+                   onLink: (String) -> Unit, onPasteJson: () -> Unit = {}) {
     var link by remember { mutableStateOf("") }
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -1044,6 +1068,7 @@ fun ReceiptsScreen(cat: Catalog, receipts: List<Receipt>, photos: List<Uri>, rea
             CardBox {
                 Text("Бумажный чек", fontWeight = FontWeight.SemiBold, color = Ink)
                 Text("Сфотографируй ровно, при хорошем свете. Длинный чек — несколькими фото сверху вниз.", fontSize = 13.sp, color = Muted)
+                TextButton(onClick = onPasteJson) { Icon(Icons.Filled.ContentPaste, null); Spacer(Modifier.width(6.dp)); Text("Вставить чек текстом (от Claude)") }
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onShoot) { Icon(Icons.Filled.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text(if (photos.isEmpty()) "Снять" else "Ещё фото") }
                     OutlinedButton(onClick = onGallery) { Icon(Icons.Filled.Image, null); Spacer(Modifier.width(6.dp)); Text("Из галереи") }
